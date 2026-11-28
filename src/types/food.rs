@@ -175,7 +175,7 @@ pub struct Food {
     pub eat_delay: u32,
     pub attack_delay: u32,
     pub food_type: FoodType,
-    pub food_properties: FoodProperties,
+    pub properties: FoodProperties,
 }
 
 impl Food {
@@ -192,13 +192,21 @@ impl Food {
             eat_delay,
             attack_delay,
             food_type,
-            food_properties: FoodProperties::default(),
+            properties: FoodProperties::default(),
         }
     }
 
     pub fn with_properties(mut self, food_properties: FoodProperties) -> Self {
-        self.food_properties = food_properties;
+        self.properties = food_properties;
         self
+    }
+
+    pub fn max_overheal(&self, player: &Player) -> Option<u32> {
+        if self.properties.overheal {
+            Some(player.stats.hitpoints.max() + self.heal_amount)
+        } else {
+            None
+        }
     }
 }
 macro_rules! simple_foods {
