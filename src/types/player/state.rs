@@ -4,37 +4,35 @@ use std::cmp::min;
 use super::Player;
 use crate::combat::attacks::effects::CombatEffect;
 use crate::constants;
-use crate::simulation::entity::NpcIndex;
+use crate::simulation::TickCtx;
+use crate::simulation::entity::{EntityIndex, NpcIndex, PlayerIndex};
+use crate::simulation::queue::{OutgoingAction, QueueEntry, QueuedAction};
+use crate::types::burn::Burn;
 use crate::types::prayers::Prayer;
-use crate::types::timers::Timer;
+use crate::types::timers::{PlayerTimers, Tick};
 use crate::utils::math::Fraction;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RondacheState {
     charges: u32,
-    cd: Timer,
-    decay_timer: Timer,
 }
 
 impl Default for RondacheState {
     fn default() -> Self {
-        Self {
-            charges: 0,
-            cd: Timer::new(None),
-            decay_timer: Timer::new(Some(constants::RONDACHE_DECAY_TICKS)),
-        }
+        Self { charges: 0 }
     }
 }
 
 impl RondacheState {
-    pub fn charge(&mut self, damage: u32) {
-        if !self.cd.is_active() {
+    pub fn charge(&mut self, damage: u32, now: Tick, timers: &mut PlayerTimers) {
+        if !timers.rondache_cd.is_active(now) {
             let charges_to_add = min(damage, 2);
             self.charges = min(20, self.charges + charges_to_add);
-            self.cd.set_duration(constants::RONDACHE_CD_SHORT);
-            self.cd.activate();
-            if !self.decay_timer.is_active() {
-                self.decay_timer.activate();
+            timers
+                .rondache_cd
+                .restart(now, constants::RONDACHE_CD_SHORT);
+            if !timers.rondache_decay.is_active(now) {
+                timers.rondache_decay.start(now);
             }
         }
     }
@@ -43,38 +41,25 @@ impl RondacheState {
         self.charges
     }
 
-    pub fn advance_tick(&mut self) {
-        self.cd.increment();
-        self.decay_timer.increment();
-
-        if !self.decay_timer.is_active() {
-            self.charges = self.charges.saturating_sub(1);
-            if self.charges > 0 {
-                self.decay_timer.activate();
-            }
-        }
-    }
-
     pub fn is_capped(&self) -> bool {
         self.charges == 20
     }
 
-    pub fn off_cooldown(&self) -> bool {
-        !self.cd.is_active()
+    pub fn off_cooldown(&self, now: Tick, timers: &PlayerTimers) -> bool {
+        !timers.rondache_cd.is_active(now)
     }
 
     pub fn can_spec(&self) -> bool {
         self.charges >= constants::RONDACHE_MIN_SPEC_CHARGES
     }
 
-    pub fn spec(&mut self) -> u32 {
+    pub fn spec(&mut self, now: Tick, timers: &mut PlayerTimers) -> u32 {
         let factor = Fraction::new(100 + self.charges as i32, 100).expect("valid fraction");
         let damage = factor.multiply_to_int(self.charges);
         self.charges = 0;
         // TODO: wiki says 8 second cooldown after spec, but is it 13 or 14 ticks?
-        self.cd.set_duration(constants::RONDACHE_CD_LONG);
-        self.cd.activate();
-        self.decay_timer.reset();
+        timers.rondache_cd.restart(now, constants::RONDACHE_CD_LONG);
+        timers.rondache_decay.stop();
 
         damage
     }
@@ -91,6 +76,7 @@ pub struct PlayerState {
     pub target: Option<NpcIndex>,
     pub next_attack_tick: u32,
     pub next_eat_tick: u32,
+    pub burn: Burn,
 }
 
 impl Default for PlayerState {
@@ -105,6 +91,7 @@ impl Default for PlayerState {
             target: None,
             next_attack_tick: 0,
             next_eat_tick: 0,
+            burn: Burn::default(),
         }
     }
 }
@@ -115,24 +102,7 @@ impl Player {
         self.stats.hitpoints.restore(amount, overheal_hp);
     }
 
-    pub fn regen_all_stats(&mut self) {
-        if self.stats.hitpoints.current < self.stats.hitpoints.max() {
-            let wearing_hp_cape =
-                self.is_wearing_any(vec![("Hitpoints cape", None), ("Hitpoints cape(t)", None)]);
-            let wearing_regen_bracelet = self.is_wearing("Regen bracelet", None);
-            let using_rapid_heal = self.prayers.contains_prayer(Prayer::RapidHeal);
-            let heal_amount = if using_rapid_heal {
-                if wearing_regen_bracelet { 2 } else { 1 }
-            } else if wearing_hp_cape && wearing_regen_bracelet {
-                4
-            } else if wearing_hp_cape || wearing_regen_bracelet {
-                2
-            } else {
-                1
-            };
-            self.stats.hitpoints.restore(heal_amount, None);
-        }
-
+    pub fn regen_non_hp_stats(&mut self) {
         if self.stats.attack.current < self.stats.attack.max() {
             self.stats.attack.restore(1, None);
         }
@@ -151,6 +121,25 @@ impl Player {
 
         if self.stats.magic.current < self.stats.magic.max() {
             self.stats.magic.restore(1, None);
+        }
+    }
+
+    pub fn regen_hp(&mut self) {
+        if self.stats.hitpoints.current < self.stats.hitpoints.max() {
+            let wearing_hp_cape =
+                self.is_wearing_any(vec![("Hitpoints cape", None), ("Hitpoints cape(t)", None)]);
+            let wearing_regen_bracelet = self.is_wearing("Regen bracelet", None);
+            let using_rapid_heal = self.prayers.contains_prayer(Prayer::RapidHeal);
+            let heal_amount = if using_rapid_heal {
+                if wearing_regen_bracelet { 2 } else { 1 }
+            } else if wearing_hp_cape && wearing_regen_bracelet {
+                4
+            } else if wearing_hp_cape || wearing_regen_bracelet {
+                2
+            } else {
+                1
+            };
+            self.stats.hitpoints.restore(heal_amount, None);
         }
     }
 
@@ -179,5 +168,66 @@ impl Player {
         self.stats
             .prayer
             .restore(amount, Some(cap - self.stats.prayer.max()));
+    }
+
+    pub fn process_timers(&mut self, now: Tick, _ctx: &mut TickCtx) {
+        if self.timers.stat_regen.poll(now) {
+            self.regen_non_hp_stats();
+        }
+        if self.timers.hp_regen.poll(now) {
+            self.regen_hp();
+        }
+        if self.timers.spec_regen.poll(now) {
+            self.stats.spec.regen();
+            if self.stats.spec.is_full() {
+                self.timers.spec_regen.stop();
+            }
+        }
+        if self.timers.rondache_decay.poll(now) {
+            self.state.rondache.charges = self.state.rondache.charges.saturating_sub(1);
+            if self.state.rondache.charges == 0 {
+                self.timers.rondache_decay.stop();
+            }
+        }
+    }
+
+    pub fn process_queue(
+        &mut self,
+        self_idx: PlayerIndex,
+        now: Tick,
+        out: &mut Vec<OutgoingAction>,
+        _ctx: &mut TickCtx,
+    ) {
+        for entry in std::mem::take(&mut self.queue) {
+            if entry.apply_tick > now {
+                self.queue.push(entry);
+                continue;
+            }
+
+            match entry.action {
+                QueuedAction::Damage(amt) => self.take_damage(amt),
+                QueuedAction::Burn(amt) => self.take_damage(amt),
+                QueuedAction::Heal { amount, overheal } => {
+                    let overheal_max_hp = if overheal {
+                        Some(self.stats.hitpoints.max() + amount)
+                    } else {
+                        None
+                    };
+                    self.heal(amount, overheal_max_hp);
+                }
+                QueuedAction::InflictBurn { target, duration } => {
+                    if self.state.burn.inflict(now, duration) {
+                        out.push(OutgoingAction {
+                            target,
+                            entry: QueueEntry {
+                                apply_tick: now + 1,
+                                source: EntityIndex::Player(self_idx),
+                                action: QueuedAction::Burn(1),
+                            },
+                        });
+                    }
+                }
+            }
+        }
     }
 }

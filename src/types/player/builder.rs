@@ -10,6 +10,7 @@ use crate::types::potions::{Potion, PotionBoosts};
 use crate::types::prayers::{Prayer, PrayerBoosts};
 use crate::types::spells;
 use crate::types::stats::{PlayerStats, Stat};
+use crate::types::timers::PlayerTimers;
 use crate::utils::logging::PlayerFightId;
 use std::rc::Rc;
 
@@ -207,6 +208,8 @@ impl PlayerBuilder {
             current_switch: None,
             state: PlayerState::default(),
             combat_type: CombatType::default(),
+            queue: vec![],
+            timers: PlayerTimers::default(),
         };
 
         // Apply potions

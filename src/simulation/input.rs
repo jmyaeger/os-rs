@@ -1,4 +1,5 @@
 use crate::{
+    constants,
     error::SimulationError,
     simulation::{TickCtx, entity::NpcIndex},
     types::{
@@ -24,7 +25,25 @@ impl PlayerInput {
         ctx: &mut TickCtx,
     ) -> Result<(), SimulationError> {
         match self {
-            Self::Equip(s) => Ok(player.switch(s)?),
+            Self::Equip(s) => {
+                let previous_had_lb = player.is_wearing("Lightbearer", None);
+                player.switch(s)?;
+                let new_has_lb = player.is_wearing("Lightbearer", None);
+
+                match (previous_had_lb, new_has_lb) {
+                    (true, false) => player
+                        .timers
+                        .spec_regen
+                        .restart(tick, constants::SPEC_REGEN_TICKS),
+                    (false, true) => player
+                        .timers
+                        .spec_regen
+                        .restart(tick, constants::SPEC_REGEN_TICKS_LB),
+                    _ => {}
+                }
+
+                Ok(())
+            }
             Self::ActivateSpec => {
                 player.state.spec_enabled = true;
                 Ok(())

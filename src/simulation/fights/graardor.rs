@@ -232,7 +232,7 @@ impl GraardorFight {
             }
 
             // Regen all stats by 1 for player every 100 ticks
-            if vars.tick_counter % constants::PLAYER_REGEN_TICKS == 0 {
+            if vars.tick_counter % constants::DEFAULT_STAT_REGEN_TICKS == 0 {
                 self.mechanics
                     .player_regen(&mut self.player, &self.graardor, &vars, log);
             }

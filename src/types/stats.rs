@@ -179,11 +179,15 @@ impl Stat {
         self.scaled.unwrap_or(self.base)
     }
 
-    pub fn regen(&mut self) {
+    pub fn regen(&mut self) -> bool {
         if self.current < self.max() {
             self.current += 1;
+            true
         } else if self.current > self.max() {
             self.current -= 1;
+            true
+        } else {
+            false
         }
     }
 

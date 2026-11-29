@@ -208,10 +208,10 @@ impl VardorvisFight {
         log: &mut FightRecorder,
     ) -> Result<FightResult, SimulationError> {
         let mut vars = FightVars::new();
-        let player_regen_ticks = if self.player.prayers.contains_prayer(Prayer::RapidHeal) {
-            constants::PLAYER_REGEN_TICKS / 2
+        let default_stat_regen_ticks = if self.player.prayers.contains_prayer(Prayer::RapidHeal) {
+            constants::DEFAULT_STAT_REGEN_TICKS / 2
         } else {
-            constants::PLAYER_REGEN_TICKS
+            constants::DEFAULT_STAT_REGEN_TICKS
         };
 
         if let FightRecorder::Enabled(log) = log {
@@ -229,7 +229,7 @@ impl VardorvisFight {
             }
 
             // Regen 1 HP for player every 100 ticks
-            if vars.tick_counter % player_regen_ticks == 0 {
+            if vars.tick_counter % default_stat_regen_ticks == 0 {
                 self.mechanics
                     .player_regen(&mut self.player, &self.vard, &vars, log);
             }

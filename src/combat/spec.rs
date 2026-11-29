@@ -2,7 +2,7 @@ use crate::constants;
 use crate::error::SimulationError;
 use crate::types::monster::Monster;
 use crate::types::player::{GearSwitch, Player, SwitchType};
-use crate::types::timers::Timer;
+use crate::types::timers::Tick;
 use crate::utils::logging::{EventType, FightRecorder};
 use serde::{Deserialize, Serialize};
 
@@ -373,9 +373,6 @@ impl SpecStrategyState {
 pub struct SpecState {
     pub kill_counter: u32,
     pub death_charge_procs: u8,
-    pub death_charge_cd: Timer,
-    pub surge_potion_cd: Timer,
-    pub spec_regen_timer: Timer,
 }
 
 impl Default for SpecState {
@@ -383,9 +380,6 @@ impl Default for SpecState {
         Self {
             kill_counter: 0,
             death_charge_procs: 0,
-            death_charge_cd: Timer::new(Some(constants::DEATH_CHARGE_CD)),
-            surge_potion_cd: Timer::new(Some(constants::SURGE_POTION_CD)),
-            spec_regen_timer: Timer::new(None),
         }
     }
 }
@@ -394,77 +388,29 @@ impl SpecState {
     pub fn reset(&mut self) {
         self.kill_counter = 0;
         self.death_charge_procs = 0;
-        self.death_charge_cd.reset();
-        self.surge_potion_cd.reset();
-        self.spec_regen_timer.reset();
-    }
-
-    pub fn advance_ticks(&mut self, player: &mut Player, monster: &Monster, ticks: u32) {
-        for _ in 0..ticks {
-            self.increment_spec(player, monster, 0, &mut FightRecorder::Disabled);
-            player.state.rondache.advance_tick();
-            self.increment_timers();
-        }
-    }
-
-    pub fn increment_spec(
-        &mut self,
-        player: &mut Player,
-        monster: &Monster,
-        tick_counter: i32,
-        log: &mut FightRecorder,
-    ) {
-        if self.spec_regen_timer.is_active() {
-            self.spec_regen_timer.increment();
-            if (player.is_wearing("Lightbearer", None)
-                && self.spec_regen_timer.counter().is_multiple_of(25))
-                || self.spec_regen_timer.counter().is_multiple_of(50)
-            {
-                player.stats.spec.regen();
-                log.record(
-                    tick_counter,
-                    EventType::PlayerRegenSpecEnergy {
-                        player_id: player.fight_id(),
-                        amount: 10,
-                    },
-                    &[player],
-                    &[monster],
-                );
-            }
-            if player.stats.spec.is_full() {
-                self.spec_regen_timer.reset();
-            }
-        }
-    }
-
-    pub fn increment_timers(&mut self) {
-        self.death_charge_cd.increment();
-        self.surge_potion_cd.increment();
-
-        if self.death_charge_cd.counter() == 0 && !self.death_charge_cd.is_active() {
-            self.death_charge_procs = 0;
-        }
     }
 
     pub fn process_death_charge<C: SpecCondition>(
         &mut self,
         player: &mut Player,
         config: &SpecConfig<C>,
+        now: Tick,
     ) {
-        if self.death_charge_cd.is_active() {
-            let max_procs = match config.death_charge {
-                Some(DeathCharge::Single) => 1,
-                Some(DeathCharge::Double) => 2,
-                None => 0,
-            };
-            if self.death_charge_procs < max_procs {
-                player.stats.spec.death_charge();
-                self.death_charge_procs += 1;
-            }
-        } else if config.death_charge.is_some() {
+        let max_procs = match config.death_charge {
+            Some(DeathCharge::Single) => 1,
+            Some(DeathCharge::Double) => 2,
+            None => 0,
+        };
+
+        // Reset the procs to 0 and start the cooldown if it was not previously active
+        if !player.timers.death_charge_cd.is_active(now) {
+            self.death_charge_procs = 0;
+            player.timers.death_charge_cd.start(now);
+        }
+
+        if self.death_charge_procs < max_procs {
             player.stats.spec.death_charge();
             self.death_charge_procs += 1;
-            self.death_charge_cd.activate();
         }
     }
 
@@ -473,18 +419,18 @@ impl SpecState {
         player: &mut Player,
         monster: &Monster,
         config: &SpecConfig<C>,
-        tick_counter: i32,
+        now: u32,
         log: &mut FightRecorder,
     ) {
         if config.surge_potion
             && player.stats.spec.value() <= 75
-            && !self.surge_potion_cd.is_active()
+            && !player.timers.surge_potion_cd.is_active(now)
         {
             player.stats.spec.surge_potion();
-            self.surge_potion_cd.activate();
+            player.timers.surge_potion_cd.start(now);
 
             log.record(
-                tick_counter,
+                now as i32,
                 EventType::PlayerRegenSpecEnergy {
                     player_id: player.fight_id(),
                     amount: constants::SURGE_POTION,
@@ -499,9 +445,10 @@ impl SpecState {
         &mut self,
         player: &mut Player,
         config: &mut SpecConfig<C>,
+        now: Tick,
     ) -> bool {
         self.kill_counter += 1;
-        self.process_death_charge(player, config);
+        self.process_death_charge(player, config, now);
 
         let should_restore = match config.restore_policy {
             SpecRestorePolicy::NeverRestore => false,

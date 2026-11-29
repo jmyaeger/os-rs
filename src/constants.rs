@@ -566,17 +566,20 @@ pub const BURN_EXPECTED: [f64; 3] = {
     results
 };
 
-pub const PLAYER_REGEN_TICKS: i32 = 100;
+pub const DEFAULT_STAT_REGEN_TICKS: u32 = 100;
 pub const MAX_LEVEL: u32 = 99;
 pub const MIN_LEVEL: u32 = 0;
 pub const MIN_HITPOINTS: u32 = 10;
 pub const FULL_SPEC: u8 = 100;
 pub const SPEC_REGEN: u8 = 10;
+pub const SPEC_REGEN_TICKS: u32 = 50;
+pub const SPEC_REGEN_TICKS_LB: u32 = 25;
 pub const DEATH_CHARGE: u8 = 15;
 pub const SURGE_POTION: u8 = 25;
 pub const DEATH_CHARGE_CD: u32 = 100;
 pub const SURGE_POTION_CD: u32 = 500;
 pub const FULL_SPEC_REGEN_TIME: u32 = 500;
+pub const BURN_INTERVAL: u32 = 4;
 
 pub const STAT_NAMES: [&str; 9] = [
     "hitpoints",

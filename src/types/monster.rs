@@ -2,14 +2,16 @@ use crate::calc::monster_scaling::{build_vard_scaling_table, scale_monster_hp_on
 use crate::calc::rolls;
 use crate::combat::attacks::effects::{BurnType, CombatEffect};
 use crate::combat::attacks::standard::Hit;
+use crate::combat::limiters::Limiter;
 use crate::combat::thralls::Thrall;
 use crate::constants;
 use crate::error::MonsterError;
-use crate::simulation::queue::QueueEntry;
+use crate::simulation::TickCtx;
+use crate::simulation::queue::{OutgoingAction, QueueEntry, QueuedAction};
 use crate::types::equipment::CombatType;
 use crate::types::player::Player;
 use crate::types::stats::{MonsterStats, Stat};
-use crate::types::timers::Timer;
+use crate::types::timers::{NpcTimers, Tick};
 use crate::utils::logging::MonsterFightId;
 use crate::utils::math::Fraction;
 use rand::Rng;
@@ -550,21 +552,6 @@ impl HpScalingTable {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct MonsterRegen {
-    timer: Timer,
-    hp: bool,
-}
-
-impl Default for MonsterRegen {
-    fn default() -> Self {
-        Self {
-            timer: Timer::new(Some(100)),
-            hp: true,
-        }
-    }
-}
-
 // Overall monster struct
 #[derive(Debug, PartialEq, Clone, Deserialize, Default)]
 pub struct Monster {
@@ -587,9 +574,9 @@ pub struct Monster {
     #[serde(skip)]
     pub hp_scaling_table: Option<HpScalingTable>,
     #[serde(skip)]
-    pub regen: MonsterRegen,
-    #[serde(skip)]
     pub queue: Vec<QueueEntry>,
+    #[serde(skip)]
+    pub timers: NpcTimers,
 }
 
 impl Monster {
@@ -913,8 +900,10 @@ impl Monster {
         self.stats.hitpoints.drain(amount);
     }
 
-    pub fn is_freezable(&self) -> bool {
-        self.immunities.freeze != 100 && self.info.freeze_duration == 0
+    pub fn is_freezable(&self, now: Tick) -> bool {
+        self.immunities.freeze != 100
+            && !self.timers.freeze.is_active(now)
+            && !self.timers.freeze_immunity.is_active(now)
     }
 
     pub fn is_immune_to_weak_burn(&self) -> bool {
@@ -933,10 +922,12 @@ impl Monster {
     pub fn regen_stats(&mut self) {
         self.stats.attack.regen();
         self.stats.strength.regen();
-        self.stats.defence.regen();
         self.stats.ranged.regen();
-        self.stats.magic.regen();
-        self.recalculate_def_rolls();
+        let def_changed = self.stats.defence.regen();
+        let magic_changed = self.stats.magic.regen();
+        if def_changed || magic_changed {
+            self.recalculate_def_rolls();
+        }
     }
 
     pub fn recalculate_def_rolls(&mut self) {
@@ -1234,17 +1225,59 @@ impl Monster {
         });
     }
 
-    pub fn process_timers(&mut self) {
-        todo!()
+    pub fn process_timers(&mut self, now: Tick, _ctx: &mut TickCtx) {
+        if self.timers.regen.poll(now) {
+            self.regen_stats();
+        }
+
+        if self.timers.freeze.poll(now) {
+            self.timers.freeze_immunity.start(now);
+        }
+
+        if self.timers.poison.poll(now) {
+            self.take_damage((self.info.poison_severity + 4) / 5);
+            self.info.poison_severity = self.info.poison_severity.saturating_sub(1);
+            if self.info.poison_severity == 0 {
+                self.timers.poison.stop();
+            }
+        }
     }
 
-    pub fn process_queue(&mut self) {
-        todo!()
+    pub fn process_queue(&mut self, now: Tick, _out: &mut Vec<OutgoingAction>, _ctx: &mut TickCtx) {
+        for entry in std::mem::take(&mut self.queue) {
+            if entry.apply_tick > now {
+                self.queue.push(entry);
+                continue;
+            }
+            match entry.action {
+                QueuedAction::Burn(amt) => self.take_damage(amt),
+                QueuedAction::Damage(amt) => self.take_damage(amt),
+                QueuedAction::Heal {
+                    amount,
+                    overheal: _,
+                } => self.heal(amount),
+                QueuedAction::InflictBurn {
+                    target: _,
+                    duration: _,
+                } => {
+                    // Currently no need to implement burn inflicted on players,
+                    // but eventually I'll need to add this (e.g., Xarth).
+                    todo!()
+                }
+            }
+        }
     }
 
-    pub fn freeze(&mut self, duration: u32) {
-        // Freeze the monster for the specified duration, reduced by freeze resistance
-        self.info.freeze_duration = duration - duration * self.immunities.freeze / 100;
+    // Freeze the monster for the specified duration, reduced by freeze resistance.
+    // `immunity_ticks` describes the number of ticks after the freeze ends where the
+    // monster is immune to new freezes (differs for ice vs. grasp spells)
+    pub fn freeze(&mut self, now: Tick, duration: u32, immunity_ticks: u32) {
+        let reduced = duration - duration * self.immunities.freeze / 100;
+        if reduced == 0 {
+            return;
+        }
+        self.timers.freeze.restart(now, reduced);
+        self.timers.freeze_immunity.set_interval(immunity_ticks);
     }
 
     pub fn set_toa_level(&mut self, level: u32, path: u32) {

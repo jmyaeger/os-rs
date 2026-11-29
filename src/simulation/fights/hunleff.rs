@@ -491,7 +491,7 @@ impl HunllefFight {
                     }
 
                     // Regen 1 HP for player every 100 ticks
-                    if vars.tick_counter % constants::PLAYER_REGEN_TICKS == 0 {
+                    if vars.tick_counter % constants::DEFAULT_STAT_REGEN_TICKS == 0 {
                         self.mechanics
                             .player_regen(&mut self.player, &self.hunllef, &vars, log);
                     }
@@ -669,7 +669,7 @@ impl HunllefFight {
                     }
 
                     // Regen 1 HP for player every 100 ticks
-                    if vars.tick_counter % constants::PLAYER_REGEN_TICKS == 0 {
+                    if vars.tick_counter % constants::DEFAULT_STAT_REGEN_TICKS == 0 {
                         self.mechanics
                             .player_regen(&mut self.player, &self.hunllef, &vars, log);
                     }

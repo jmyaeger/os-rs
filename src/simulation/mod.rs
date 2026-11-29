@@ -1,6 +1,7 @@
 use rand::rngs::SmallRng;
 
 use crate::{
+    combat::attacks::AttackCtx,
     constants::THRALL_ATTACK_SPEED,
     error::SimulationError,
     simulation::{
@@ -57,9 +58,10 @@ pub trait Fight {
         };
 
         let hit = thrall.attack(ctx.rng);
+        let now = world.tick;
         if let Npc::Monster(monster) = world.npc_mut(target_idx) {
             monster.queue.push(QueueEntry {
-                delay: hit_delay,
+                apply_tick: now + hit_delay,
                 source: EntityIndex::Npc(thrall_idx),
                 action: QueuedAction::Damage(hit.damage),
             });
@@ -68,6 +70,33 @@ pub trait Fight {
         if let Npc::Thrall(t) = world.npc_mut(thrall_idx) {
             t.next_attack_tick += THRALL_ATTACK_SPEED as u32;
         }
+    }
+
+    /// Perform the player's attack/interaction script. For most fights, this will probably just
+    /// use the default implementation where the player performs an attack, but individual fights
+    /// can override it if needed.
+    fn player_script(
+        &self,
+        idx: PlayerIndex,
+        world: &mut World,
+        state: &mut Self::State,
+        ctx: &mut TickCtx,
+    ) {
+        let mut player = world.player_mut(idx);
+        if let Some(monster) = player.state.target {}
+    }
+
+    /// Process fight-specific NPC timers
+    fn npc_timers(&self, _n: NpcIndex, _w: &mut World, _s: &mut Self::State, _c: &mut TickCtx) {}
+
+    // Process fight-specific player timers
+    fn player_timers(
+        &self,
+        _p: PlayerIndex,
+        _w: &mut World,
+        _s: &mut Self::State,
+        _c: &mut TickCtx,
+    ) {
     }
 
     /// Whether the fight has been successfully completed. Defaults to checking that all monsters in the world have died.

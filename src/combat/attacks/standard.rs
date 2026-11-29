@@ -1,4 +1,5 @@
 use crate::calc::rolls::{self, calc_active_player_rolls};
+use crate::combat::attacks::AttackCtx;
 use crate::combat::attacks::effects::CombatEffect;
 use crate::combat::limiters::Limiter;
 use crate::constants;
@@ -148,25 +149,20 @@ impl Hit {
     }
 }
 
-pub fn standard_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn standard_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Default attack method for most weapons
 
     // Determine max attack, defense, and damage rolls
     let mut info = AttackInfo::new(player, monster);
 
     // Roll for brimstone ring effect if applicable
-    info.apply_brimstone_ring(player, rng);
+    info.apply_brimstone_ring(player, ctx.rng);
 
-    let mut hit = base_attack(&info, rng, player.rolls_accuracy_twice());
+    let mut hit = base_attack(&info, ctx.rng, player.rolls_accuracy_twice());
 
     if hit.success {
         // Transform any accurate zeros into 1s, then apply post-roll transforms
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Reset any attack speed changes from eye of ayak spec
@@ -210,12 +206,7 @@ pub fn damage_roll(min_hit: u32, max_hit: u32, rng: &mut SmallRng) -> u32 {
     rng.random_range(min_hit..max_hit + 1)
 }
 
-pub fn fang_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn fang_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let combat_type = player.combat_type();
     let max_att_roll = player.att_rolls.get(combat_type).unwrap();
     let max_def_roll = monster.def_rolls.get(combat_type);
@@ -225,24 +216,24 @@ pub fn fang_attack(
     let min_hit = true_max_hit * 15 / 100;
     let max_hit = true_max_hit - min_hit;
 
-    let att_roll1 = accuracy_roll(max_att_roll, rng);
-    let def_roll1 = defence_roll(max_def_roll, rng);
+    let att_roll1 = accuracy_roll(max_att_roll, ctx.rng);
+    let def_roll1 = defence_roll(max_def_roll, ctx.rng);
 
     let (damage, success) = if att_roll1 > def_roll1 {
         // Skip second roll if first roll was successful
-        (damage_roll(min_hit, max_hit, rng), true)
+        (damage_roll(min_hit, max_hit, ctx.rng), true)
     } else if player.combat_type() == CombatType::Stab {
         // Second accuracy roll occurs only if using stab
-        let att_roll2 = accuracy_roll(max_att_roll, rng);
+        let att_roll2 = accuracy_roll(max_att_roll, ctx.rng);
 
         // Only re-roll defense if in ToA
         let def_roll2 = if monster.is_toa_monster() {
-            defence_roll(max_def_roll, rng)
+            defence_roll(max_def_roll, ctx.rng)
         } else {
             def_roll1
         };
         if att_roll2 > def_roll2 {
-            (damage_roll(min_hit, max_hit, rng), true)
+            (damage_roll(min_hit, max_hit, ctx.rng), true)
         } else {
             (0, false)
         }
@@ -254,56 +245,46 @@ pub fn fang_attack(
 
     if hit.success {
         // No accurate zeros, so no need to do anything before applying post-roll transforms
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
-pub fn ahrims_staff_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn ahrims_staff_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let combat_type = player.combat_type();
 
     // Do a standard attack if not using magic or the full ahrim's set
     if combat_type != CombatType::Magic || !player.set_effects.full_ahrims {
-        return standard_attack(player, monster, rng, limiter);
+        return standard_attack(player, monster, ctx);
     }
 
     let mut info = AttackInfo::new(player, monster);
 
-    info.apply_brimstone_ring(player, rng);
+    info.apply_brimstone_ring(player, ctx.rng);
 
-    let mut hit = base_attack(&info, rng, player.rolls_accuracy_twice());
+    let mut hit = base_attack(&info, ctx.rng, player.rolls_accuracy_twice());
 
-    if hit.success && rng.random_range(0..4) == 0 {
+    if hit.success && ctx.rng.random_range(0..4) == 0 {
         // Base set effect rolls a 25% chance to reduce strength by 5
         monster.drain_stat(&CombatStat::Strength, 5, None);
     }
 
-    if player.is_wearing_any_version("Amulet of the Damned") && rng.random_range(0..4) == 0 {
+    if player.is_wearing_any_version("Amulet of the Damned") && ctx.rng.random_range(0..4) == 0 {
         // With amulet of the damned, 25% chance to increase damage 30% post-roll
         hit.damage = hit.damage * 13 / 10;
     }
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn dharoks_axe_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dharoks_axe_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success && player.set_effects.full_dharoks {
         // Set effect damage increase is applied post-roll
@@ -314,38 +295,36 @@ pub fn dharoks_axe_attack(
     }
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn veracs_flail_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn veracs_flail_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let combat_type = player.combat_type();
-    if player.set_effects.full_veracs && rng.random_range(0..4) == 0 {
+    if player.set_effects.full_veracs && ctx.rng.random_range(0..4) == 0 {
         // Set effect rolls 25% chance to guarantee hit (minimum 1 damage)
-        let mut hit = Hit::accurate(damage_roll(1, player.max_hits.get(combat_type) + 1, rng));
-        hit.apply_transforms(player, monster, rng, limiter);
+        let mut hit = Hit::accurate(damage_roll(
+            1,
+            player.max_hits.get(combat_type) + 1,
+            ctx.rng,
+        ));
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
 pub fn karils_crossbow_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     if player.set_effects.full_karils
         && player.is_wearing_any_version("Amulet of the Damned")
-        && rng.random_range(0..4) == 0
+        && ctx.rng.random_range(0..4) == 0
     {
         // Set effect rolls 25% chance to hit an additional time for half the first hit's damage
         // TODO: Confirm how the second hitsplat interacts with transforms.
@@ -356,22 +335,21 @@ pub fn karils_crossbow_attack(
         // My guesses for both are 1) it does not get 0->1, and 2) NPC transforms are applied afterward.
         // Current behavior in the sim is to apply all transforms to the first hit, and then calculate
         // the second as half of that.
-        let hit1 = standard_attack(player, monster, rng, limiter);
+        let hit1 = standard_attack(player, monster, ctx);
         let hit2 = Hit::new(hit1.damage / 2, hit1.success);
         hit1.combine(&hit2)
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
 pub fn guthans_warspear_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
-    let hit = standard_attack(player, monster, rng, limiter);
-    if player.set_effects.full_guthans && rng.random_range(0..4) == 0 {
+    let hit = standard_attack(player, monster, ctx);
+    if player.set_effects.full_guthans && ctx.rng.random_range(0..4) == 0 {
         // Set effect rolls 25% chance to heal by the damage dealt
         if player.is_wearing_any_version("Amulet of the Damned") {
             // Amulet of the Damned allows up to 10 HP of overheal
@@ -387,8 +365,7 @@ pub fn guthans_warspear_attack(
 pub fn torags_hammers_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info1 = AttackInfo::new(player, monster);
     let mut info2 = info1.clone();
@@ -397,31 +374,26 @@ pub fn torags_hammers_attack(
     info2.max_hit = max_hit - max_hit / 2;
 
     // Hammers attack with two independently rolled hits (tested in-game)
-    let mut hit1 = base_attack(&info1, rng, false);
-    let mut hit2 = base_attack(&info2, rng, false);
+    let mut hit1 = base_attack(&info1, ctx.rng, false);
+    let mut hit2 = base_attack(&info2, ctx.rng, false);
 
     // Not implementing the normal set effect because it only applies in PvP
     // Amulet of the Damned effect gets implemented in roll calcs
 
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit1.combine(&hit2)
 }
 
-pub fn sang_staff_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    let mut hit = standard_attack(player, monster, rng, limiter);
-    if hit.success && rng.random_range(0..5) == 0 {
+pub fn sang_staff_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    let mut hit = standard_attack(player, monster, ctx);
+    if hit.success && ctx.rng.random_range(0..5) == 0 {
         // 1/5 chance to heal by half of the damage dealt and deal 8 extra damage
         player.heal(hit.damage / 2, None);
         hit.damage += 8
@@ -430,46 +402,31 @@ pub fn sang_staff_attack(
     hit
 }
 
-pub fn dawnbringer_attack(
-    player: &mut Player,
-    _: &mut Monster,
-    rng: &mut SmallRng,
-    _: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dawnbringer_attack(player: &mut Player, _: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let max_hit = player.max_hits.get(player.combat_type());
 
     // Guaranteed to hit because it can only be used on Verzik
-    let mut damage = damage_roll(0, max_hit, rng);
+    let mut damage = damage_roll(0, max_hit, ctx.rng);
     damage = max(1, damage);
     Hit::accurate(damage)
 }
 
-pub fn keris_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn keris_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         // 1/51 chance to deal triple damage (post-roll)
-        if monster.is_kalphite() && rng.random_range(0..51) == 0 {
+        if monster.is_kalphite() && ctx.rng.random_range(0..51) == 0 {
             hit.damage *= 3;
         }
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
-pub fn yellow_keris_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn yellow_keris_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     if (monster.stats.hitpoints.current as f32) / (monster.stats.hitpoints.max() as f32) < 0.25
@@ -479,10 +436,10 @@ pub fn yellow_keris_attack(
         info.max_att_roll = info.max_att_roll * 5 / 4;
     }
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     if monster.stats.hitpoints.current.saturating_sub(hit.damage) == 0 && monster.is_toa_monster() {
@@ -494,12 +451,7 @@ pub fn yellow_keris_attack(
     hit
 }
 
-pub fn opal_bolt_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn opal_bolt_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::OPAL_PROC_CHANCE);
 
     let extra_damage = if player.is_wearing("Zaryte crossbow", None) {
@@ -509,24 +461,19 @@ pub fn opal_bolt_attack(
     };
 
     // Guaranteed hit if the bolt effect procs (verified in-game)
-    if rng.random::<f64>() <= proc_chance {
+    if ctx.rng.random::<f64>() <= proc_chance {
         // Bolt effect adds on flat damage based on visible ranged level
         let att_info = AttackInfo::new(player, monster);
-        let mut hit = base_attack(&att_info, rng, false);
+        let mut hit = base_attack(&att_info, ctx.rng, false);
         hit.damage += extra_damage;
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
-pub fn pearl_bolt_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn pearl_bolt_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::PEARL_PROC_CHANCE);
 
     // Bolt effect is extra effective against fiery monsters
@@ -538,23 +485,18 @@ pub fn pearl_bolt_attack(
     let extra_damage = player.stats.ranged.current / denominator;
 
     // Same implementation as opal bolts (accurate hit on procs, flat damage added)
-    if rng.random::<f64>() <= proc_chance {
+    if ctx.rng.random::<f64>() <= proc_chance {
         let att_info = AttackInfo::new(player, monster);
-        let mut hit = base_attack(&att_info, rng, false);
+        let mut hit = base_attack(&att_info, ctx.rng, false);
         hit.damage += extra_damage;
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
-pub fn emerald_bolt_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn emerald_bolt_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::EMERALD_PROC_CHANCE);
 
     let poison_severity = if player.is_wearing("Zaryte crossbow", None) {
@@ -563,22 +505,18 @@ pub fn emerald_bolt_attack(
         25
     };
 
-    let hit = standard_attack(player, monster, rng, limiter);
+    let hit = standard_attack(player, monster, ctx);
 
-    if hit.success && monster.immunities.poison < 100 && rng.random::<f64>() <= proc_chance {
+    if hit.success && monster.immunities.poison < 100 && ctx.rng.random::<f64>() <= proc_chance {
         // TODO: Change this to use a CombatEffect
         monster.info.poison_severity = poison_severity;
+        monster.timers.poison.start(ctx.now);
     }
 
     hit
 }
 
-pub fn ruby_bolt_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn ruby_bolt_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::RUBY_PROC_CHANCE);
 
     let ruby_damage = if player.is_wearing("Zaryte crossbow", None) {
@@ -588,13 +526,13 @@ pub fn ruby_bolt_attack(
         (monster.stats.hitpoints.current / 5).clamp(1, 100)
     };
 
-    if rng.random::<f64>() <= proc_chance {
+    if ctx.rng.random::<f64>() <= proc_chance {
         // Bolt proc ignores defense and deals fixed amount of damage
         player.take_damage(player.stats.hitpoints.current / 10);
-        let damage = if let Some(lim) = limiter
+        let damage = if let Some(lim) = ctx.limiter
             && !monster.info.name.contains("Corporeal Beast")
         {
-            lim.apply(ruby_damage, rng)
+            lim.apply(ruby_damage, ctx.rng)
         } else {
             ruby_damage
         };
@@ -604,16 +542,11 @@ pub fn ruby_bolt_attack(
         hit.apply_flat_armour(monster);
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
-pub fn diamond_bolt_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn diamond_bolt_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::DIAMOND_PROC_CHANCE);
 
     let base_max_hit = player.max_hits.get(player.combat_type());
@@ -623,22 +556,17 @@ pub fn diamond_bolt_attack(
         base_max_hit * 115 / 100
     };
 
-    if rng.random::<f64>() <= proc_chance {
+    if ctx.rng.random::<f64>() <= proc_chance {
         // Bolt proc ignores defense and boosts max hit
-        let mut hit = Hit::accurate(damage_roll(0, max_hit, rng));
-        hit.apply_transforms(player, monster, rng, limiter);
+        let mut hit = Hit::accurate(damage_roll(0, max_hit, ctx.rng));
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
-pub fn onyx_bolt_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn onyx_bolt_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::ONYX_PROC_CHANCE);
 
     let base_max_hit = player.max_hits.get(player.combat_type());
@@ -648,12 +576,12 @@ pub fn onyx_bolt_attack(
         base_max_hit * 6 / 5
     };
 
-    let mut hit = standard_attack(player, monster, rng, limiter);
+    let mut hit = standard_attack(player, monster, ctx);
 
-    if hit.success && !monster.is_undead() && rng.random::<f64>() <= proc_chance {
+    if hit.success && !monster.is_undead() && ctx.rng.random::<f64>() <= proc_chance {
         // Bolt proc boosts max hit but does not ignore defense
-        hit.damage = damage_roll(0, max_hit, rng);
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.damage = damage_roll(0, max_hit, ctx.rng);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Heal the player by 1/4 of the damage
         player.heal(hit.damage / 4, None);
@@ -665,8 +593,7 @@ pub fn onyx_bolt_attack(
 pub fn dragonstone_bolt_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let proc_chance = player.bolt_proc_chance(constants::DRAGONSTONE_PROC_CHANCE);
 
@@ -678,28 +605,23 @@ pub fn dragonstone_bolt_attack(
 
     let info = AttackInfo::new(player, monster);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         // Only dragons that are also "fiery" are immune
         // Bolt proc requires accurate hit and adds flat damage
-        if rng.random::<f64>() <= proc_chance && !(monster.is_dragon() && monster.is_fiery()) {
+        if ctx.rng.random::<f64>() <= proc_chance && !(monster.is_dragon() && monster.is_fiery()) {
             hit.damage += extra_damage;
         }
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn smoke_spell_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    let hit = standard_attack(player, monster, rng, limiter);
+pub fn smoke_spell_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    let hit = standard_attack(player, monster, ctx);
     if hit.success && monster.immunities.poison < 100 {
         monster.info.poison_severity =
             match (player.is_wearing_ancient_spectre(), player.attrs.spell) {
@@ -725,12 +647,7 @@ pub fn smoke_spell_attack(
     hit
 }
 
-pub fn shadow_spell_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn shadow_spell_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Drain amounts are the percentages multiplied by 1000 to avoid floating point math
     let drain_amount = match (player.is_wearing_ancient_spectre(), player.attrs.spell) {
         (true, Some(Spell::Ancient(AncientSpell::ShadowRush | AncientSpell::ShadowBurst))) => 110,
@@ -744,7 +661,7 @@ pub fn shadow_spell_attack(
         _ => 0,
     };
 
-    let hit = standard_attack(player, monster, rng, limiter);
+    let hit = standard_attack(player, monster, ctx);
 
     if hit.success {
         // Only drains attack if it hasn't been drained already
@@ -777,12 +694,7 @@ pub fn shadow_spell_attack(
     hit
 }
 
-pub fn blood_spell_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn blood_spell_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Heal factor is (percentage of damage) * 1000
     let heal_factor = if player.is_wearing_ancient_spectre() {
         // Bloodbark pieces add 2% healing per piece
@@ -798,58 +710,48 @@ pub fn blood_spell_attack(
         None
     };
 
-    let hit = standard_attack(player, monster, rng, limiter);
+    let hit = standard_attack(player, monster, ctx);
     player.heal(hit.damage * heal_factor / 1000, overheal);
 
     hit
 }
 
-pub fn ice_spell_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    if monster.is_freezable() {
+pub fn ice_spell_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    if monster.is_freezable(ctx.now) {
         // Monster is freezable if not immune and not currently frozen or on cooldown
         let mut info = AttackInfo::new(player, monster);
-        info.apply_brimstone_ring(player, rng);
+        info.apply_brimstone_ring(player, ctx.rng);
 
         if player.is_wearing("Ice ancient sceptre", None) {
             // Ice ancient sceptre is 10% more accurate on unfrozen, freezable targets
             info.max_att_roll = info.max_att_roll * 11 / 10;
         }
 
-        let mut hit = base_attack(&info, rng, player.rolls_accuracy_twice());
+        let mut hit = base_attack(&info, ctx.rng, player.rolls_accuracy_twice());
 
         if hit.success {
-            monster.info.freeze_duration =
-                match (player.is_wearing_ancient_spectre(), player.attrs.spell) {
-                    (_, Some(Spell::Ancient(AncientSpell::IceRush))) => 8,
-                    (true, Some(Spell::Ancient(AncientSpell::IceBurst))) => 17,
-                    (false, Some(Spell::Ancient(AncientSpell::IceBurst))) => 16,
-                    (true, Some(Spell::Ancient(AncientSpell::IceBlitz))) => 26,
-                    (false, Some(Spell::Ancient(AncientSpell::IceBlitz))) => 24,
-                    (true, Some(Spell::Ancient(AncientSpell::IceBarrage))) => 35,
-                    (false, Some(Spell::Ancient(AncientSpell::IceBarrage))) => 32,
-                    _ => 0,
-                };
-            hit.apply_transforms(player, monster, rng, limiter);
+            let duration = match (player.is_wearing_ancient_spectre(), player.attrs.spell) {
+                (_, Some(Spell::Ancient(AncientSpell::IceRush))) => 8,
+                (true, Some(Spell::Ancient(AncientSpell::IceBurst))) => 17,
+                (false, Some(Spell::Ancient(AncientSpell::IceBurst))) => 16,
+                (true, Some(Spell::Ancient(AncientSpell::IceBlitz))) => 26,
+                (false, Some(Spell::Ancient(AncientSpell::IceBlitz))) => 24,
+                (true, Some(Spell::Ancient(AncientSpell::IceBarrage))) => 35,
+                (false, Some(Spell::Ancient(AncientSpell::IceBarrage))) => 32,
+                _ => 0,
+            };
+            monster.freeze(ctx.now, duration, 5);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
 
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
-pub fn scythe_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    let hit1 = standard_attack(player, monster, rng, limiter);
+pub fn scythe_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    let hit1 = standard_attack(player, monster, ctx);
     if monster.info.size == 1 {
         // standard_attack already applies post-roll transforms, so it's not needed here
         return hit1;
@@ -857,9 +759,9 @@ pub fn scythe_attack(
 
     let mut info2 = AttackInfo::new(player, monster);
     info2.max_hit /= 2;
-    let mut hit2 = base_attack(&info2, rng, false);
+    let mut hit2 = base_attack(&info2, ctx.rng, false);
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     if monster.info.size == 2 {
         return hit1.combine(&hit2);
@@ -867,9 +769,9 @@ pub fn scythe_attack(
 
     let mut info3 = AttackInfo::new(player, monster);
     info3.max_hit /= 4;
-    let mut hit3 = base_attack(&info3, rng, false);
+    let mut hit3 = base_attack(&info3, ctx.rng, false);
     if hit3.success {
-        hit3.apply_transforms(player, monster, rng, limiter);
+        hit3.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     hit1.combine(&hit2).combine(&hit3)
 }
@@ -877,10 +779,9 @@ pub fn scythe_attack(
 pub fn soulreaper_axe_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
-    let hit = standard_attack(player, monster, rng, limiter);
+    let hit = standard_attack(player, monster, ctx);
 
     if player.boosts.soulreaper_stacks < 5 {
         player.boosts.soulreaper_stacks += 1;
@@ -892,26 +793,21 @@ pub fn soulreaper_axe_attack(
     hit
 }
 
-pub fn gadderhammer_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn gadderhammer_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         if monster.is_shade() {
             // 25% damage boost with 5% chance to double unboosted damage on shades (all post-roll)
-            if rng.random_range(0..20) == 0 {
+            if ctx.rng.random_range(0..20) == 0 {
                 hit.damage *= 2;
             } else {
                 hit.damage = hit.damage * 5 / 4;
             }
         }
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
@@ -920,23 +816,22 @@ pub fn gadderhammer_attack(
 pub fn tonalztics_of_ralos_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Rolls up to 3/4 of the "true" max hit for each hit (rounded up)
     info.max_hit = info.max_hit - info.max_hit / 4;
 
-    let mut hit1 = base_attack(&info, rng, false);
+    let mut hit1 = base_attack(&info, ctx.rng, false);
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     if player.gear.weapon.matches_version("Charged") {
         // Only the charged version does a second attack
-        let mut hit2 = base_attack(&info, rng, false);
+        let mut hit2 = base_attack(&info, ctx.rng, false);
         if hit2.success {
-            hit2.apply_transforms(player, monster, rng, limiter);
+            hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
         return hit1.combine(&hit2);
     }
@@ -947,8 +842,7 @@ pub fn tonalztics_of_ralos_attack(
 pub fn dual_macuahuitl_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info1 = AttackInfo::new(player, monster);
     let mut info2 = info1.clone();
@@ -960,25 +854,25 @@ pub fn dual_macuahuitl_attack(
     Rc::make_mut(&mut player.gear).weapon.speed.reset();
 
     // Roll two separate hits
-    let mut hit1 = base_attack(&info1, rng, false);
+    let mut hit1 = base_attack(&info1, ctx.rng, false);
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     let mut hit2 = if hit1.success {
         // Only roll the second hit if the first hit was accurate
-        base_attack(&info2, rng, false)
+        base_attack(&info2, ctx.rng, false)
     } else {
         Hit::inaccurate()
     };
 
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Roll 33% chance for next attack to be one tick faster if the full set is equipped
     if player.set_effects.full_blood_moon
-        && ((hit1.success && rng.random_range(0..100) < 33)
-            || (hit2.success && rng.random_range(0..100) < 33))
+        && ((hit1.success && ctx.rng.random_range(0..100) < 33)
+            || (hit2.success && ctx.rng.random_range(0..100) < 33))
     {
         Rc::make_mut(&mut player.gear)
             .weapon
@@ -989,17 +883,12 @@ pub fn dual_macuahuitl_attack(
     hit1.combine(&hit2)
 }
 
-pub fn atlatl_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    let hit = standard_attack(player, monster, rng, limiter);
+pub fn atlatl_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    let hit = standard_attack(player, monster, ctx);
     if hit.success
         && !monster.is_immune_to_strong_burn()
         && player.set_effects.full_eclipse_moon
-        && rng.random_range(0..5) == 0
+        && ctx.rng.random_range(0..5) == 0
     {
         // Roll 20% chance to add a burn stack if full set is equipped
         monster.add_burn_stack(10);
@@ -1011,10 +900,9 @@ pub fn atlatl_attack(
 pub fn blue_moon_spear_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
-    let hit = standard_attack(player, monster, rng, limiter);
+    let hit = standard_attack(player, monster, ctx);
 
     // Bind spells have a chance to perform a melee attack on the next tick
     if hit.success && player.set_effects.full_blue_moon && player.is_using_bind_spell() {
@@ -1023,9 +911,9 @@ pub fn blue_moon_spear_attack(
 
         // Grasp spells have 50% chance while other binds have 20% chance
         let range_max = if player.is_using_grasp_spell() { 2 } else { 5 };
-        if rng.random_range(0..range_max) == 0 {
+        if ctx.rng.random_range(0..range_max) == 0 {
             player.set_active_style(CombatStyle::Swipe); // Specific melee style unknown, assuming aggressive
-            let melee_hit = standard_attack(player, monster, rng, limiter);
+            let melee_hit = standard_attack(player, monster, ctx);
             if melee_hit.success {
                 // No point pushing an empty effect if it misses
                 monster.active_effects.push(CombatEffect::DelayedAttack {
@@ -1045,11 +933,10 @@ pub fn blue_moon_spear_attack(
 pub fn demonbane_spell_attack(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let info = AttackInfo::new(player, monster);
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         if player.boosts.mark_of_darkness && monster.is_demon() {
@@ -1063,18 +950,13 @@ pub fn demonbane_spell_attack(
             hit.damage += added_damage;
         }
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn wardens_p2_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    _: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn wardens_p2_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let att_roll = max(
         0,
         player
@@ -1089,17 +971,12 @@ pub fn wardens_p2_attack(
     let min_hit = base_max_hit * modifier as u32 / 100;
     let max_hit = base_max_hit * (modifier + 20) as u32 / 100;
 
-    let damage = damage_roll(min_hit, max_hit, rng);
+    let damage = damage_roll(min_hit, max_hit, ctx.rng);
 
     Hit::accurate(damage)
 }
 
-pub fn obligator_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn obligator_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let charged = player.gear.weapon.version == Some("Charged".to_string());
     let thrust = [CombatStyle::ThrustAccurate, CombatStyle::ThrustAggressive]
         .contains(&player.attrs.active_style);
@@ -1122,29 +999,24 @@ pub fn obligator_attack(
             extra_damage_rolls += 1;
         }
 
-        let mut hit = base_attack(&info, rng, false);
+        let mut hit = base_attack(&info, ctx.rng, false);
 
         if hit.success {
             for _ in 0..extra_damage_rolls {
-                let damage = damage_roll(info.min_hit, info.max_hit, rng);
+                let damage = damage_roll(info.min_hit, info.max_hit, ctx.rng);
                 hit.damage = max(damage, hit.damage);
             }
 
-            hit.apply_transforms(player, monster, rng, limiter);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
 
         hit
     } else {
-        standard_attack(player, monster, rng, limiter)
+        standard_attack(player, monster, ctx)
     }
 }
 
-pub fn zoryas_tome_attack(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn zoryas_tome_attack(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
     if player.state.zoryas_speedups > 0 {
         Rc::make_mut(&mut player.gear).weapon.speed.set(2);
@@ -1155,16 +1027,16 @@ pub fn zoryas_tome_attack(
         Rc::make_mut(&mut player.gear).weapon.speed.reset();
     }
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub type AttackFn = fn(&mut Player, &mut Monster, &mut SmallRng, &Option<Box<dyn Limiter>>) -> Hit;
+pub type AttackFn = fn(&mut Player, &mut Monster, &mut AttackCtx) -> Hit;
 
 pub fn get_attack_functions(player: &Player) -> AttackFn {
     // Dispatch attack function based on player's weapon
@@ -1244,7 +1116,9 @@ mod tests {
 
     use super::*;
     use crate::calc::rolls::{calc_active_player_rolls, monster_def_rolls};
+    use crate::combat::attacks::AttackCtx;
     use crate::combat::simulation::assign_limiter;
+    use crate::simulation::entity::PlayerIndex;
     use crate::types::equipment::CombatStyle;
     use crate::types::monster::Monster;
     use crate::types::potions::Potion;
@@ -1289,7 +1163,11 @@ mod tests {
 
         while hit_counter < n {
             if tick_counter == attack_tick {
-                let hit = atlatl_attack(&mut player, &mut monster, &mut rng, &limiter);
+                let hit = atlatl_attack(
+                    &mut player,
+                    &mut monster,
+                    &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+                );
                 if hit.success {
                     accurate_hits += 1;
                 }
@@ -1399,32 +1277,56 @@ mod tests {
         calc_active_player_rolls(&mut player, &monster).expect("valid setup");
 
         let mut rng = SmallRng::from_os_rng();
-        let mut limiter = assign_limiter(&player, &monster);
+        let limiter = assign_limiter(&player, &monster);
 
         assert_eq!(player.boosts.soulreaper_stacks, 0);
         assert_eq!(player.max_hits.get(CombatType::Slash), 63);
 
-        let _ = (player.attack)(&mut player, &mut monster, &mut rng, &mut limiter);
+        let _ = (player.attack)(
+            &mut player,
+            &mut monster,
+            &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+        );
         assert_eq!(player.boosts.soulreaper_stacks, 1);
         assert_eq!(player.max_hits.get(CombatType::Slash), 66);
 
-        let _ = (player.attack)(&mut player, &mut monster, &mut rng, &mut limiter);
+        let _ = (player.attack)(
+            &mut player,
+            &mut monster,
+            &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+        );
         assert_eq!(player.boosts.soulreaper_stacks, 2);
         assert_eq!(player.max_hits.get(CombatType::Slash), 69);
 
-        let _ = (player.attack)(&mut player, &mut monster, &mut rng, &mut limiter);
+        let _ = (player.attack)(
+            &mut player,
+            &mut monster,
+            &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+        );
         assert_eq!(player.boosts.soulreaper_stacks, 3);
         assert_eq!(player.max_hits.get(CombatType::Slash), 72);
 
-        let _ = (player.attack)(&mut player, &mut monster, &mut rng, &mut limiter);
+        let _ = (player.attack)(
+            &mut player,
+            &mut monster,
+            &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+        );
         assert_eq!(player.boosts.soulreaper_stacks, 4);
         assert_eq!(player.max_hits.get(CombatType::Slash), 74);
 
-        let _ = (player.attack)(&mut player, &mut monster, &mut rng, &mut limiter);
+        let _ = (player.attack)(
+            &mut player,
+            &mut monster,
+            &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+        );
         assert_eq!(player.boosts.soulreaper_stacks, 5);
         assert_eq!(player.max_hits.get(CombatType::Slash), 77);
 
-        let _ = (player.attack)(&mut player, &mut monster, &mut rng, &mut limiter);
+        let _ = (player.attack)(
+            &mut player,
+            &mut monster,
+            &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+        );
         assert_eq!(player.boosts.soulreaper_stacks, 5);
         assert_eq!(player.max_hits.get(CombatType::Slash), 77);
     }

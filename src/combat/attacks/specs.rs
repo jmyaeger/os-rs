@@ -1,8 +1,11 @@
 use crate::calc::rolls::{calc_active_player_rolls, calc_eff_melee_lvls, calc_roll};
 use crate::combat::attacks::effects::CombatEffect;
-use crate::combat::attacks::standard::{
-    AttackFn, AttackInfo, Hit, accuracy_roll, base_attack, damage_roll, defence_roll,
-    standard_attack,
+use crate::combat::attacks::{
+    AttackCtx,
+    standard::{
+        AttackFn, AttackInfo, Hit, accuracy_roll, base_attack, damage_roll, defence_roll,
+        standard_attack,
+    },
 };
 use crate::combat::limiters::Limiter;
 use crate::constants;
@@ -17,8 +20,7 @@ use rand::rngs::SmallRng;
 use std::cmp::max;
 use std::rc::Rc;
 
-pub type SpecialAttackFn =
-    fn(&mut Player, &mut Monster, &mut SmallRng, &Option<Box<dyn Limiter>>) -> Hit;
+pub type SpecialAttackFn = fn(&mut Player, &mut Monster, &mut AttackCtx) -> Hit;
 
 #[allow(unpredictable_function_pointer_comparisons)]
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
@@ -27,12 +29,7 @@ pub struct SpecialAttack {
     pub function: SpecialAttackFn,
 }
 
-pub fn fang_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn fang_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Boost accuracy by 50%
     let combat_type = player.combat_type();
     let max_att_roll = player.att_rolls.get(combat_type).unwrap() * 3 / 2;
@@ -40,23 +37,23 @@ pub fn fang_spec(
     let max_hit = player.max_hits.get(combat_type);
     let min_hit = max_hit * 15 / 100;
 
-    let att_roll1 = accuracy_roll(max_att_roll, rng);
-    let def_roll1 = defence_roll(max_def_roll, rng);
+    let att_roll1 = accuracy_roll(max_att_roll, ctx.rng);
+    let def_roll1 = defence_roll(max_def_roll, ctx.rng);
 
     let (damage, success) = if att_roll1 > def_roll1 {
         // Skip second roll if first roll was successful
-        (damage_roll(min_hit, max_hit, rng), true)
+        (damage_roll(min_hit, max_hit, ctx.rng), true)
     } else {
-        let att_roll2 = accuracy_roll(max_att_roll, rng);
+        let att_roll2 = accuracy_roll(max_att_roll, ctx.rng);
 
         // Only re-roll defense if in ToA
         let def_roll2 = if monster.is_toa_monster() {
-            defence_roll(max_def_roll, rng)
+            defence_roll(max_def_roll, ctx.rng)
         } else {
             def_roll1
         };
         if att_roll2 > def_roll2 {
-            (damage_roll(min_hit, max_hit, rng), true)
+            (damage_roll(min_hit, max_hit, ctx.rng), true)
         } else {
             (0, false)
         }
@@ -66,7 +63,7 @@ pub fn fang_spec(
 
     if hit.success {
         // No accurate zeros, so no need to do anything before applying post-roll transforms
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
@@ -75,36 +72,25 @@ pub fn fang_spec(
 pub fn dragon_crossbow_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
-    let mut hit = standard_attack(player, monster, rng, limiter);
+    let mut hit = standard_attack(player, monster, ctx);
 
     if hit.success {
         // Damage on the primary target is boosted post-roll by 20%
         hit.damage = hit.damage * 6 / 5;
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn arclight_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    demonbane_melee_spec(player, monster, rng, limiter, false)
+pub fn arclight_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    demonbane_melee_spec(player, monster, ctx.rng, ctx.limiter, false)
 }
 
-pub fn emberlight_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
-    demonbane_melee_spec(player, monster, rng, limiter, true)
+pub fn emberlight_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
+    demonbane_melee_spec(player, monster, ctx.rng, ctx.limiter, true)
 }
 
 fn demonbane_melee_spec(
@@ -156,12 +142,7 @@ fn demonbane_melee_spec(
     hit
 }
 
-pub fn ancient_gs_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn ancient_gs_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 100% and max hit by 10%
@@ -171,11 +152,11 @@ pub fn ancient_gs_spec(
     // Spec always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         // Add delayed attack and heal if the hit is successful
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         monster.active_effects.push(CombatEffect::DelayedAttack {
             tick_delay: Some(8),
             damage: 25,
@@ -191,12 +172,7 @@ pub fn ancient_gs_spec(
     hit
 }
 
-pub fn eldritch_staff_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn eldritch_staff_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Store previous spell if there is one
     let previous_spell = player.attrs.spell;
 
@@ -206,7 +182,7 @@ pub fn eldritch_staff_spec(
         .unwrap_or_else(|_| panic!("Error setting spell to Invocate."));
     calc_active_player_rolls(player, monster).expect("player rolls already validated");
 
-    let hit = standard_attack(player, monster, rng, limiter);
+    let hit = standard_attack(player, monster, ctx);
 
     // Restore prayer by half the damage, up to 120 prayer points
     player.restore_prayer(hit.damage / 2, Some(120));
@@ -225,22 +201,17 @@ pub fn eldritch_staff_spec(
     hit
 }
 
-pub fn blowpipe_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn blowpipe_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 100% and max hit by 50%
     info.max_att_roll *= 2;
     info.max_hit = info.max_hit * 3 / 2;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Heal the player for half of the damage
         player.heal(hit.damage / 2, None);
@@ -249,12 +220,7 @@ pub fn blowpipe_spec(
     hit
 }
 
-pub fn sgs_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn sgs_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 100% and max hit by 10%
@@ -264,10 +230,10 @@ pub fn sgs_spec(
     // Spec always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Heal player by half the damage (10 minimum) and restore prayer by 1/4 the damage (5 minimum)
         player.heal(max(10, hit.damage / 2), None);
@@ -278,12 +244,7 @@ pub fn sgs_spec(
     hit
 }
 
-pub fn bgs_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn bgs_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 100% and max hit by 21% (multiplies by 11/10 twice)
@@ -293,7 +254,7 @@ pub fn bgs_spec(
     // Spec always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     // 0 -> 1 transform happens before drains
     if hit.success {
@@ -312,7 +273,7 @@ pub fn bgs_spec(
         }
 
         // Other transforms happen after drains
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     } else if monster.info.name.contains("Tekton") {
         // Missing a BGS spec on Tekton still drains 10 defence
         monster.drain_stat(&CombatStat::Defence, 10, None);
@@ -321,12 +282,7 @@ pub fn bgs_spec(
     hit
 }
 
-pub fn bulwark_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn bulwark_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 20%
@@ -335,17 +291,17 @@ pub fn bulwark_spec(
     // Spec always rolls against crush
     info.max_def_roll = monster.def_rolls.get(CombatType::Crush);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Second hit and stat drains only occur in multi
     if player.boosts.in_multi {
-        let mut hit2 = base_attack(&info, rng, false);
+        let mut hit2 = base_attack(&info, ctx.rng, false);
         if hit2.success {
-            hit2.apply_transforms(player, monster, rng, limiter);
+            hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
         hit = hit.combine(&hit2);
 
@@ -407,8 +363,7 @@ pub fn bulwark_spec(
 pub fn crystal_halberd_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -418,10 +373,10 @@ pub fn crystal_halberd_spec(
     // Spec always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Hits twice on monsters larger than 1x1
@@ -429,9 +384,9 @@ pub fn crystal_halberd_spec(
         // Second hit is 25% less accurate
         info.max_att_roll = info.max_att_roll * 3 / 4;
 
-        let mut hit2 = base_attack(&info, rng, false);
+        let mut hit2 = base_attack(&info, ctx.rng, false);
         if hit2.success {
-            hit2.apply_transforms(player, monster, rng, limiter);
+            hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
         hit = hit.combine(&hit2);
     }
@@ -439,20 +394,15 @@ pub fn crystal_halberd_spec(
     hit
 }
 
-pub fn abyssal_whip_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn abyssal_whip_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 25%
     info.max_att_roll = info.max_att_roll * 5 / 4;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     hit
 }
@@ -460,8 +410,7 @@ pub fn abyssal_whip_spec(
 pub fn accursed_sceptre_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -469,9 +418,9 @@ pub fn accursed_sceptre_spec(
     info.max_hit = info.max_hit * 3 / 2;
     info.max_att_roll = info.max_att_roll * 3 / 2;
 
-    let mut hit = base_attack(&info, rng, player.rolls_accuracy_twice());
+    let mut hit = base_attack(&info, ctx.rng, player.rolls_accuracy_twice());
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Drain magic and defence by up to 15% of base levels (less if already drained)
         let def_level_cap = monster.stats.defence.max() - monster.stats.defence.max() * 15 / 100;
@@ -490,12 +439,7 @@ pub fn accursed_sceptre_spec(
     hit
 }
 
-pub fn webweaver_bow_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn webweaver_bow_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Accuracy is doubled, and each of the 4 hits does up to 40% of max hit
@@ -509,9 +453,9 @@ pub fn webweaver_bow_spec(
 
     // Hits 4 times, independently rolled
     for _ in 0..4 {
-        let mut hit = base_attack(&info, rng, false);
+        let mut hit = base_attack(&info, ctx.rng, false);
         if hit.success {
-            hit.apply_transforms(player, monster, rng, limiter);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
         total_hit = total_hit.combine(&hit);
     }
@@ -519,20 +463,15 @@ pub fn webweaver_bow_spec(
     total_hit
 }
 
-pub fn ancient_mace_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn ancient_mace_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Always rolls against crush
     info.max_def_roll = monster.def_rolls.get(CombatType::Crush);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         player.restore_prayer(hit.damage, None);
     }
 
@@ -542,14 +481,13 @@ pub fn ancient_mace_spec(
 pub fn barrelchest_anchor_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
     info.max_att_roll *= 2;
     info.max_hit = info.max_hit * 11 / 10;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         hit.damage = max(1, hit.damage);
@@ -563,7 +501,7 @@ pub fn barrelchest_anchor_spec(
         ];
         monster.drain_stats_in_order(hit.damage / 10, drain_order);
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
@@ -572,16 +510,15 @@ pub fn barrelchest_anchor_spec(
 pub fn dorgeshuun_weapon_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let info = AttackInfo::new(player, monster);
 
     // Always hits accurately if it's the first attack
     let mut hit = if player.state.first_attack {
-        Hit::accurate(damage_roll(info.min_hit, info.max_hit, rng))
+        Hit::accurate(damage_roll(info.min_hit, info.max_hit, ctx.rng))
     } else {
-        base_attack(&info, rng, false)
+        base_attack(&info, ctx.rng, false)
     };
 
     if hit.success {
@@ -596,7 +533,7 @@ pub fn dorgeshuun_weapon_spec(
         }
 
         // Apply other transforms after drain
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
@@ -605,8 +542,7 @@ pub fn dorgeshuun_weapon_spec(
 pub fn dragon_scimitar_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -616,9 +552,9 @@ pub fn dragon_scimitar_spec(
     // Always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
@@ -627,8 +563,7 @@ pub fn dragon_scimitar_spec(
 pub fn dragon_warhammer_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -641,15 +576,15 @@ pub fn dragon_warhammer_spec(
     if monster.info.name.contains("Tekton") {
         // DWH spec always hits on first attack on Tekton
         if player.state.first_attack {
-            let mut hit = Hit::accurate(damage_roll(info.min_hit, info.max_hit, rng));
+            let mut hit = Hit::accurate(damage_roll(info.min_hit, info.max_hit, ctx.rng));
             monster.drain_stat(&CombatStat::Defence, def_drain, None);
-            hit.apply_transforms(player, monster, rng, limiter);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
             hit
         } else {
-            let mut hit = base_attack(&info, rng, false);
+            let mut hit = base_attack(&info, ctx.rng, false);
             if hit.success {
-                hit.apply_transforms(player, monster, rng, limiter);
+                hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
                 monster.drain_stat(&CombatStat::Defence, def_drain, None);
             } else {
                 // DWH spec still drains 5% of Tekton's defence on a miss
@@ -663,9 +598,9 @@ pub fn dragon_warhammer_spec(
             hit
         }
     } else {
-        let mut hit = base_attack(&info, rng, false);
+        let mut hit = base_attack(&info, ctx.rng, false);
         if hit.success {
-            hit.apply_transforms(player, monster, rng, limiter);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
             if !constants::IMMUNE_TO_STAT_DRAIN.contains(&monster.id()) {
                 monster.drain_stat(&CombatStat::Defence, def_drain, None);
@@ -676,19 +611,14 @@ pub fn dragon_warhammer_spec(
     }
 }
 
-pub fn seercull_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn seercull_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Uses special max hit calc that only accounts for ranged ammo strength
     info.max_hit = player.seercull_spec_max();
 
     // Spec always hits and drains magic by amount of damage dealt
-    let mut hit = Hit::accurate(damage_roll(info.min_hit, info.max_hit, rng));
+    let mut hit = Hit::accurate(damage_roll(info.min_hit, info.max_hit, ctx.rng));
 
     // Stat drain is determined from damage roll after 0 -> 1 transform
     hit.damage = max(hit.damage, 1);
@@ -697,7 +627,7 @@ pub fn seercull_spec(
         monster.drain_stat(&CombatStat::Magic, hit.damage, None);
     }
 
-    hit.apply_transforms(player, monster, rng, limiter);
+    hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
     hit
 }
@@ -705,8 +635,7 @@ pub fn seercull_spec(
 pub fn abyssal_bludgeon_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -714,20 +643,15 @@ pub fn abyssal_bludgeon_spec(
     let damage_mod = 1000 + 5 * max(0, player.stats.prayer.max() - player.stats.prayer.current);
     info.max_hit = info.max_hit * damage_mod / 1000;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn acb_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn acb_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Store base attack roll to restore afterwards
     let old_att_roll = player.att_rolls.get(CombatType::Heavy).unwrap();
     player.boosts.acb_spec = true;
@@ -740,7 +664,7 @@ pub fn acb_spec(
 
     // Get the attack function corresponding to the bolt type being used
     let attack_fn = crate::combat::attacks::standard::get_attack_functions(player);
-    let hit = attack_fn(player, monster, rng, limiter);
+    let hit = attack_fn(player, monster, ctx);
 
     // Restore base attack roll
     player
@@ -752,12 +676,7 @@ pub fn acb_spec(
     hit
 }
 
-pub fn zcb_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn zcb_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Store base attack roll to restore afterwards
     let old_att_roll = player.att_rolls.get(CombatType::Heavy).unwrap();
     player.boosts.zcb_spec = true;
@@ -770,7 +689,7 @@ pub fn zcb_spec(
 
     // Get the attack function corresponding to the bolt type being used
     let attack_fn = crate::combat::attacks::standard::get_attack_functions(player);
-    let hit = attack_fn(player, monster, rng, limiter);
+    let hit = attack_fn(player, monster, ctx);
 
     // Restore base attack roll
     player
@@ -782,12 +701,7 @@ pub fn zcb_spec(
     hit
 }
 
-pub fn ags_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn ags_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost max hit by 37.5% (10% then 25%) and accuracy by 100%
@@ -797,23 +711,18 @@ pub fn ags_spec(
     // Always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn dawnbringer_spec(
-    _player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    _limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dawnbringer_spec(_player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Rolls 75-150 damage regardless of bonuses or levels, but only on Verzik P1
     if constants::VERZIK_P1_IDS.contains(&monster.id()) {
-        Hit::accurate(damage_roll(75, 150, rng))
+        Hit::accurate(damage_roll(75, 150, ctx.rng))
     } else {
         Hit::inaccurate()
     }
@@ -822,8 +731,7 @@ pub fn dawnbringer_spec(
 pub fn dragon_longsword_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -833,20 +741,15 @@ pub fn dragon_longsword_spec(
     // Always rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn dragon_mace_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dragon_mace_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 25% and max hit by 50%
@@ -856,20 +759,15 @@ pub fn dragon_mace_spec(
     // Always rolls against crush
     info.max_def_roll = monster.def_rolls.get(CombatType::Crush);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn dragon_sword_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dragon_sword_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 25% and max hit by 25%
@@ -879,69 +777,54 @@ pub fn dragon_sword_spec(
     // Always rolls against stab
     info.max_def_roll = monster.def_rolls.get(CombatType::Stab);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn granite_hammer_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn granite_hammer_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 50%
     info.max_att_roll = info.max_att_roll * 3 / 2;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     // Add 5 damage in all cases, even if not originally successful
     hit.damage += 5;
     hit.success = true;
 
-    hit.apply_transforms(player, monster, rng, limiter);
+    hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
     hit
 }
 
-pub fn ballista_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn ballista_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy and max hit by 25%
     info.max_att_roll = info.max_att_roll * 5 / 4;
     info.max_hit = info.max_hit * 5 / 4;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn magic_longbow_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn magic_longbow_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Uses the same max hit calc as the seercull spec (only ammo ranged str is used)
     let max_hit = player.seercull_spec_max();
 
     // Always accurate
-    let mut hit = Hit::accurate(damage_roll(0, max_hit, rng));
+    let mut hit = Hit::accurate(damage_roll(0, max_hit, ctx.rng));
 
-    hit.apply_transforms(player, monster, rng, limiter);
+    hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
     hit
 }
@@ -949,8 +832,7 @@ pub fn magic_longbow_spec(
 pub fn sara_blessed_sword_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -961,36 +843,26 @@ pub fn sara_blessed_sword_spec(
     info.max_def_roll = monster.def_rolls.get(CombatType::Magic);
 
     // TODO: find out if this gets the confliction gauntlet passive
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn voidwaker_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn voidwaker_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Rolls between 50-150% of max hit, always accurate
     let min_hit = player.max_hits.get(CombatType::Stab) / 2;
     let max_hit = player.max_hits.get(CombatType::Stab) * 3 / 2;
 
-    let mut hit = Hit::accurate(damage_roll(min_hit, max_hit, rng));
-    hit.apply_transforms(player, monster, rng, limiter);
+    let mut hit = Hit::accurate(damage_roll(min_hit, max_hit, ctx.rng));
+    hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
     hit
 }
 
-pub fn volatile_staff_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn volatile_staff_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Store previous spell if there is one
     let previous_spell = player.attrs.spell;
 
@@ -1005,10 +877,10 @@ pub fn volatile_staff_spec(
     // Boost accuracy by 50%
     info.max_att_roll = info.max_att_roll * 3 / 2;
 
-    let mut hit = base_attack(&info, rng, player.rolls_accuracy_twice());
+    let mut hit = base_attack(&info, ctx.rng, player.rolls_accuracy_twice());
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Restore previous spell and recalculate max hit
@@ -1025,12 +897,7 @@ pub fn volatile_staff_spec(
     hit
 }
 
-pub fn abyssal_dagger_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn abyssal_dagger_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Decreases max hit by 15% but boosts accuracy by 25%
@@ -1040,25 +907,20 @@ pub fn abyssal_dagger_spec(
     // Rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Only one accuracy roll, so if the first hit succeeds, the second hit is always accurate
-        let mut hit2 = Hit::accurate(damage_roll(info.min_hit, info.max_hit, rng));
-        hit2.apply_transforms(player, monster, rng, limiter);
+        let mut hit2 = Hit::accurate(damage_roll(info.min_hit, info.max_hit, ctx.rng));
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         hit = hit.combine(&hit2);
     }
 
     hit
 }
 
-pub fn dark_bow_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dark_bow_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Increase max hit by 50% if using dragon arrows and 30% otherwise
@@ -1082,27 +944,22 @@ pub fn dark_bow_spec(
     // Clamp max hit to 48
     let clamp_max = 48;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
         hit.damage = clamp(hit.damage, clamp_min, clamp_max);
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
-    let mut hit2 = base_attack(&info, rng, false);
+    let mut hit2 = base_attack(&info, ctx.rng, false);
     if hit2.success {
         hit2.damage = clamp(hit2.damage, clamp_min, clamp_max);
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     hit = hit.combine(&hit2);
 
     hit
 }
 
-pub fn dragon_claw_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dragon_claw_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Rolls against slash
@@ -1111,80 +968,80 @@ pub fn dragon_claw_spec(
     let modified_max_hit = info.max_hit - 1;
 
     // First accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // Case 1: Deal between max hit and max hit * 2 - 1 (100 to ~200% damage) split over 4 hits
-        let total_damage = damage_roll(info.max_hit, info.max_hit + modified_max_hit, rng);
+        let total_damage = damage_roll(info.max_hit, info.max_hit + modified_max_hit, ctx.rng);
         let mut hit1 = Hit::accurate(total_damage / 2);
         let mut hit2 = Hit::accurate(total_damage / 4);
         let mut hit3 = Hit::accurate(total_damage / 8);
         let mut hit4 = Hit::accurate(hit3.damage + 1);
 
         // In-game tests indicate accurate zeros are not transformed to 1s
-        hit1.apply_limiters(rng, limiter);
+        hit1.apply_limiters(ctx.rng, ctx.limiter);
         hit1.apply_flat_armour(monster);
-        hit2.apply_limiters(rng, limiter);
+        hit2.apply_limiters(ctx.rng, ctx.limiter);
         hit2.apply_flat_armour(monster);
-        hit3.apply_limiters(rng, limiter);
+        hit3.apply_limiters(ctx.rng, ctx.limiter);
         hit3.apply_flat_armour(monster);
-        hit4.apply_limiters(rng, limiter);
+        hit4.apply_limiters(ctx.rng, ctx.limiter);
         hit4.apply_flat_armour(monster);
 
         return hit1.combine(&hit2).combine(&hit3).combine(&hit4);
     }
 
     // Second accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // Case 2: Deal between 75-175% damage split over 3 hits
         let min_hit = info.max_hit * 3 / 4;
-        let total_damage = damage_roll(min_hit, min_hit + modified_max_hit, rng);
+        let total_damage = damage_roll(min_hit, min_hit + modified_max_hit, ctx.rng);
         let mut hit1 = Hit::accurate(total_damage / 2);
         let mut hit2 = Hit::accurate(total_damage / 4);
         let mut hit3 = Hit::accurate(hit2.damage + 1);
 
-        hit1.apply_limiters(rng, limiter);
+        hit1.apply_limiters(ctx.rng, ctx.limiter);
         hit1.apply_flat_armour(monster);
-        hit2.apply_limiters(rng, limiter);
+        hit2.apply_limiters(ctx.rng, ctx.limiter);
         hit2.apply_flat_armour(monster);
-        hit3.apply_limiters(rng, limiter);
+        hit3.apply_limiters(ctx.rng, ctx.limiter);
         hit3.apply_flat_armour(monster);
 
         return hit1.combine(&hit2).combine(&hit3);
     }
 
     // Third accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // Case 3: Deal between 50-150% damage split over 2 hits
         let min_hit = info.max_hit / 2;
-        let total_damage = damage_roll(min_hit, min_hit + modified_max_hit, rng);
+        let total_damage = damage_roll(min_hit, min_hit + modified_max_hit, ctx.rng);
         let mut hit1 = Hit::accurate(total_damage / 2);
         let mut hit2 = Hit::accurate(hit1.damage + 1);
 
-        hit1.apply_limiters(rng, limiter);
+        hit1.apply_limiters(ctx.rng, ctx.limiter);
         hit1.apply_flat_armour(monster);
-        hit2.apply_limiters(rng, limiter);
+        hit2.apply_limiters(ctx.rng, ctx.limiter);
         hit2.apply_flat_armour(monster);
 
         return hit1.combine(&hit2);
     }
 
     // Fourth accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // 0-0-0-5: First three hits miss, fourth rolls between 25-125% of max hit
         let min_hit = info.max_hit / 4;
-        let total_damage = damage_roll(min_hit, min_hit + modified_max_hit, rng);
+        let total_damage = damage_roll(min_hit, min_hit + modified_max_hit, ctx.rng);
         let mut hit = Hit::accurate(total_damage + 1);
 
-        hit.apply_limiters(rng, limiter);
+        hit.apply_limiters(ctx.rng, ctx.limiter);
         hit.apply_flat_armour(monster);
 
         return hit;
     }
 
     // If all accuracy rolls fail
-    if rng.random_range(0..3) > 0 {
+    if ctx.rng.random_range(0..3) > 0 {
         // ~2/3 chance of 0-0-1-1 (NOTE: 2/3 comes from the wiki/GeChallengeM, and in-game testing is close enough)
         let mut hit = Hit::accurate(2);
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         hit.apply_flat_armour(monster);
 
         hit
@@ -1194,31 +1051,26 @@ pub fn dragon_claw_spec(
     }
 }
 
-pub fn burning_claw_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn burning_claw_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     let original_min_hit = info.max_hit * 3 / 4;
     info.min_hit = original_min_hit;
 
     // First accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // Case 1: Deal between 75-175% of max hit split over 3 hits (2:1:1 ratio)
-        let total_damage = damage_roll(info.min_hit, info.max_hit + info.min_hit, rng);
+        let total_damage = damage_roll(info.min_hit, info.max_hit + info.min_hit, ctx.rng);
         let mut hit1 = Hit::accurate(total_damage / 2);
         let mut hit2 = Hit::accurate(total_damage / 4);
         let mut hit3 = hit2.clone();
 
-        hit1.apply_transforms(player, monster, rng, limiter);
-        hit2.apply_transforms(player, monster, rng, limiter);
-        hit3.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
+        hit3.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // 15% chance for each hit to apply a burn
-        apply_bclaw_burns(monster, rng, 0.15);
+        apply_bclaw_burns(monster, ctx.rng, 0.15);
 
         // Third hit occurs a tick later
         monster.add_delayed_attack(1, hit3.damage);
@@ -1227,22 +1079,22 @@ pub fn burning_claw_spec(
     }
 
     // Second accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // Case 2: Deal between 50-150% damage split over 3 hits
         info.min_hit = original_min_hit * 2 / 3;
-        let total_damage = damage_roll(info.min_hit, info.max_hit + info.min_hit, rng);
+        let total_damage = damage_roll(info.min_hit, info.max_hit + info.min_hit, ctx.rng);
 
         // Subtract 1 from the two successful hits and add them to the "missed" hit
         let mut hit1 = Hit::accurate(2);
         let mut hit2 = Hit::accurate(total_damage / 2 - 1);
         let mut hit3 = hit2.clone();
 
-        hit1.apply_transforms(player, monster, rng, limiter);
-        hit2.apply_transforms(player, monster, rng, limiter);
-        hit3.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
+        hit3.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // 30% chance for each hit to apply a burn
-        apply_bclaw_burns(monster, rng, 0.3);
+        apply_bclaw_burns(monster, ctx.rng, 0.3);
 
         // Third hit occurs a tick later
         monster.add_delayed_attack(1, hit3.damage);
@@ -1251,22 +1103,22 @@ pub fn burning_claw_spec(
     }
 
     // Third accuracy roll
-    if base_attack(&info, rng, false).success {
+    if base_attack(&info, ctx.rng, false).success {
         // Case 3: Deal between 25-125% damage split over 3 hits
         info.min_hit = original_min_hit / 3;
-        let total_damage = damage_roll(info.min_hit, info.max_hit + info.min_hit, rng);
+        let total_damage = damage_roll(info.min_hit, info.max_hit + info.min_hit, ctx.rng);
 
         // Subtract 2 from the successful hit and add 1 to each missed hit
         let mut hit1 = Hit::accurate(1);
         let mut hit2 = hit1.clone();
         let mut hit3 = Hit::accurate(total_damage - 2);
 
-        hit1.apply_transforms(player, monster, rng, limiter);
-        hit2.apply_transforms(player, monster, rng, limiter);
-        hit3.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
+        hit3.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // 45% chance for each hit to apply a burn
-        apply_bclaw_burns(monster, rng, 0.45);
+        apply_bclaw_burns(monster, ctx.rng, 0.45);
 
         // Third hit occurs a tick later
         monster.add_delayed_attack(1, hit3.damage);
@@ -1275,19 +1127,19 @@ pub fn burning_claw_spec(
     }
 
     // If all accuracy rolls fail
-    let miss_roll = rng.random_range(0..5);
+    let miss_roll = ctx.rng.random_range(0..5);
     if miss_roll < 2 {
         // 2/5 chance of 1-0-0
         let mut hit = Hit::accurate(1);
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         hit
     } else if miss_roll < 4 {
         // 2/5 chance of 1-1-0
         let mut hit = Hit::accurate(1);
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         let mut hit2 = Hit::accurate(1);
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         hit.combine(&hit2)
     } else {
@@ -1315,12 +1167,7 @@ fn apply_bclaw_burns(monster: &mut Monster, rng: &mut SmallRng, burn_chance: f64
     }
 }
 
-pub fn dragon_dagger_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dragon_dagger_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy and max hit by 15%
@@ -1331,48 +1178,38 @@ pub fn dragon_dagger_spec(
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
     // Rolls two independent hits
-    let mut hit1 = base_attack(&info, rng, false);
-    let mut hit2 = base_attack(&info, rng, false);
+    let mut hit1 = base_attack(&info, ctx.rng, false);
+    let mut hit2 = base_attack(&info, ctx.rng, false);
 
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit1.combine(&hit2)
 }
 
-pub fn dragon_knife_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn dragon_knife_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
 
     // Rolls two independent hits with no boosts
-    let mut hit1 = base_attack(&info, rng, false);
-    let mut hit2 = base_attack(&info, rng, false);
+    let mut hit1 = base_attack(&info, ctx.rng, false);
+    let mut hit2 = base_attack(&info, ctx.rng, false);
 
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit1.combine(&hit2)
 }
 
-pub fn magic_shortbow_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn magic_shortbow_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Uses same max hit as seercull spec and magic longbow
     let max_hit = player.seercull_spec_max();
 
@@ -1382,26 +1219,21 @@ pub fn magic_shortbow_spec(
     info.max_hit = max_hit;
 
     // Rolls two independent hits
-    let mut hit1 = base_attack(&info, rng, false);
-    let mut hit2 = base_attack(&info, rng, false);
+    let mut hit1 = base_attack(&info, ctx.rng, false);
+    let mut hit2 = base_attack(&info, ctx.rng, false);
 
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit1.combine(&hit2)
 }
 
-pub fn sara_sword_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn sara_sword_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost max hit by 10%
@@ -1410,26 +1242,21 @@ pub fn sara_sword_spec(
     // Rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         // Add 1-16 magic damage if successful
         if !constants::IMMUNE_TO_MAGIC_MONSTERS.contains(&monster.id()) {
-            hit.damage += rng.random_range(1..=16);
+            hit.damage += ctx.rng.random_range(1..=16);
         }
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn zgs_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn zgs_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Double accuracy and increase max hit by 10%
@@ -1439,14 +1266,14 @@ pub fn zgs_spec(
     // Rolls against slash
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // If the monster is freezable, freeze it for 32 ticks (minus freeze resistance)
-        if monster.is_freezable() {
-            monster.freeze(32);
+        if monster.is_freezable(ctx.now) {
+            monster.freeze(ctx.now, 32, 5);
         }
     }
 
@@ -1456,18 +1283,17 @@ pub fn zgs_spec(
 pub fn ursine_chainmace_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Double accuracy
     info.max_att_roll *= 2;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Apply a DoT effect for 20 damage over 10 ticks (4 every 2 ticks)
         monster.active_effects.push(CombatEffect::DamageOverTime {
@@ -1482,12 +1308,7 @@ pub fn ursine_chainmace_spec(
     hit
 }
 
-pub fn soulreaper_axe_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn soulreaper_axe_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Store the number of soulreaper stacks for later
     let current_stacks = player.boosts.soulreaper_stacks;
 
@@ -1504,10 +1325,10 @@ pub fn soulreaper_axe_spec(
     info.min_hit = info.max_hit * (6 + current_stacks) / 100;
     info.max_hit += info.min_hit;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Restore HP lost while accumulating the stacks (8 per stack)
@@ -1519,8 +1340,7 @@ pub fn soulreaper_axe_spec(
 pub fn tonalztics_of_ralos_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
@@ -1533,19 +1353,19 @@ pub fn tonalztics_of_ralos_spec(
     let drain_cap = Some(monster.stats.defence.max() / 2);
     let drain_amount = monster.stats.magic.max() / 8;
 
-    let mut hit1 = base_attack(&info, rng, false);
+    let mut hit1 = base_attack(&info, ctx.rng, false);
     if hit1.success {
         hit1.damage = max(1, hit1.damage);
         monster.drain_stat(&CombatStat::Defence, drain_amount, drain_cap);
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
     if player.gear.weapon.matches_version("Charged") {
         // Only the charged version does a second attack
-        let mut hit2 = base_attack(&info, rng, false);
+        let mut hit2 = base_attack(&info, ctx.rng, false);
         if hit2.success {
             hit2.damage = max(1, hit2.damage);
             monster.drain_stat(&CombatStat::Defence, drain_amount, drain_cap);
-            hit2.apply_transforms(player, monster, rng, limiter);
+            hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
         }
         return hit1.combine(&hit2);
     }
@@ -1556,12 +1376,11 @@ pub fn tonalztics_of_ralos_spec(
 pub fn dual_macuahuitl_spec(
     player: &mut Player,
     monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
+    ctx: &mut AttackCtx,
 ) -> Hit {
     // Only works if the player has full blood moon equipped
     if !player.set_effects.full_blood_moon {
-        return (player.attack)(player, monster, rng, limiter);
+        return (player.attack)(player, monster, ctx);
     }
 
     // Reset attack speed to 4 ticks
@@ -1584,15 +1403,15 @@ pub fn dual_macuahuitl_spec(
     player.take_damage(damage);
 
     // Roll two separate hits
-    let mut hit1 = base_attack(&info1, rng, false);
+    let mut hit1 = base_attack(&info1, ctx.rng, false);
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // The spec rolls both hits independently, unlike the normal attack
-    let mut hit2 = base_attack(&info2, rng, false);
+    let mut hit2 = base_attack(&info2, ctx.rng, false);
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Next attack is guaranteed to be 3 ticks if either attack hits
@@ -1606,15 +1425,10 @@ pub fn dual_macuahuitl_spec(
     hit1.combine(&hit2)
 }
 
-pub fn atlatl_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn atlatl_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Only works if the player has full eclipse moon equipped
     if !player.set_effects.full_eclipse_moon {
-        return (player.attack)(player, monster, rng, limiter);
+        return (player.attack)(player, monster, ctx);
     }
 
     let mut stack_damage = 0;
@@ -1636,35 +1450,30 @@ pub fn atlatl_spec(
     info.min_hit = stack_damage / 2;
     info.max_att_roll = info.max_att_roll * 3 / 2;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn scorching_bow_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn scorching_bow_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy by 30%
     info.max_att_roll = info.max_att_roll * 13 / 10;
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Freezes demons for 20 ticks and adds a 5-damage burn stack
         if monster.is_demon() && !monster.is_immune_to_normal_burn() {
             monster.add_burn_stack(5);
 
-            if monster.is_freezable() {
-                monster.freeze(20);
+            if monster.is_freezable(ctx.now) {
+                monster.freeze(ctx.now, 20, 5);
             }
         }
     }
@@ -1672,12 +1481,7 @@ pub fn scorching_bow_spec(
     hit
 }
 
-pub fn elder_maul_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn elder_maul_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
 
     // Store defence drain amount (35% of current level)
@@ -1686,15 +1490,15 @@ pub fn elder_maul_spec(
     if monster.info.name.contains("Tekton") {
         // DWH spec always hits on first attack on Tekton
         if player.state.first_attack {
-            let mut hit = Hit::accurate(damage_roll(info.min_hit, info.max_hit, rng));
+            let mut hit = Hit::accurate(damage_roll(info.min_hit, info.max_hit, ctx.rng));
             monster.drain_stat(&CombatStat::Defence, def_drain, None);
-            hit.apply_transforms(player, monster, rng, limiter);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
             hit
         } else {
-            let mut hit = base_attack(&info, rng, false);
+            let mut hit = base_attack(&info, ctx.rng, false);
             if hit.success {
-                hit.apply_transforms(player, monster, rng, limiter);
+                hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
                 monster.drain_stat(&CombatStat::Defence, def_drain, None);
             } else {
                 // DWH spec still drains 5% of Tekton's defence on a miss
@@ -1708,9 +1512,9 @@ pub fn elder_maul_spec(
             hit
         }
     } else {
-        let mut hit = base_attack(&info, rng, false);
+        let mut hit = base_attack(&info, ctx.rng, false);
         if hit.success {
-            hit.apply_transforms(player, monster, rng, limiter);
+            hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
             if !constants::IMMUNE_TO_STAT_DRAIN.contains(&monster.id()) {
                 monster.drain_stat(&CombatStat::Defence, def_drain, None);
@@ -1721,18 +1525,13 @@ pub fn elder_maul_spec(
     }
 }
 
-pub fn crimson_kisten_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn crimson_kisten_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
     let mut successful_rolls = 0;
 
     // Re-rolls defense each time, per Mod Rice
     for _ in 0..4 {
-        if accuracy_roll(info.max_att_roll, rng) > defence_roll(info.max_def_roll, rng) {
+        if accuracy_roll(info.max_att_roll, ctx.rng) > defence_roll(info.max_def_roll, ctx.rng) {
             successful_rolls += 1;
         }
     }
@@ -1747,32 +1546,27 @@ pub fn crimson_kisten_spec(
     let min_hit = base_max * pct_low / 100;
     let max_hit = base_max * pct_high / 100;
 
-    let damage = damage_roll(min_hit, max_hit, rng);
+    let damage = damage_roll(min_hit, max_hit, ctx.rng);
     let mut hit = Hit::accurate(damage);
-    hit.apply_transforms(player, monster, rng, limiter);
+    hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
     hit
 }
 
-pub fn eye_of_ayak_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn eye_of_ayak_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Double accuracy and +30% damage
     info.max_att_roll *= 2;
     info.max_hit = info.max_hit * 13 / 10;
-    let mut hit = base_attack(&info, rng, player.rolls_accuracy_twice());
+    let mut hit = base_attack(&info, ctx.rng, player.rolls_accuracy_twice());
 
     if hit.success {
         // Drain the monster's magic defence bonus by the damage dealt, capped at 0
         monster.bonuses.defence.magic = max(0, monster.bonuses.defence.magic - hit.damage as i32);
         monster.recalculate_def_rolls();
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     // Spec has a 5-tick attack speed
@@ -1781,12 +1575,7 @@ pub fn eye_of_ayak_spec(
     hit
 }
 
-pub fn arkan_blade_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn arkan_blade_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let mut info = AttackInfo::new(player, monster);
 
     // Boost accuracy and damage by 50%
@@ -1796,7 +1585,7 @@ pub fn arkan_blade_spec(
     // Spec rolls against slash defence
     info.max_def_roll = monster.def_rolls.get(CombatType::Slash);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
 
     if hit.success {
         // Apply a strong burn stack
@@ -1804,41 +1593,31 @@ pub fn arkan_blade_spec(
             monster.add_burn_stack(10);
         }
 
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn rosewood_bp_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn rosewood_bp_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
 
     // Rolls two independent hits
-    let mut hit1 = base_attack(&info, rng, false);
-    let mut hit2 = base_attack(&info, rng, false);
+    let mut hit1 = base_attack(&info, ctx.rng, false);
+    let mut hit2 = base_attack(&info, ctx.rng, false);
 
     if hit1.success {
-        hit1.apply_transforms(player, monster, rng, limiter);
+        hit1.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     if hit2.success {
-        hit2.apply_transforms(player, monster, rng, limiter);
+        hit2.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit1.combine(&hit2)
 }
 
-pub fn sunspear_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn sunspear_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let info = AttackInfo::new(player, monster);
 
     // Sunspear spec always hits for 70% of the max hit + 1
@@ -1849,9 +1628,9 @@ pub fn sunspear_spec(
     let att_roll = if monster.stats.hitpoints.current <= damage {
         info.max_att_roll * 7 / 10
     } else {
-        accuracy_roll(info.max_att_roll, rng)
+        accuracy_roll(info.max_att_roll, ctx.rng)
     };
-    let def_roll = defence_roll(info.max_def_roll, rng);
+    let def_roll = defence_roll(info.max_def_roll, ctx.rng);
     let mut hit = if att_roll > def_roll {
         Hit::accurate(damage)
     } else {
@@ -1859,18 +1638,13 @@ pub fn sunspear_spec(
     };
 
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn rondache_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn rondache_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     // Crush attack bonus is increased by 6 per charge consumed
     let charges = player.state.rondache.get_charges();
     let crush_att_bonus =
@@ -1883,10 +1657,10 @@ pub fn rondache_spec(
     let crush_att_roll = calc_roll(eff_att, crush_att_bonus);
     let crush_def_roll = monster.def_rolls.get(CombatType::Crush);
 
-    let att_roll = accuracy_roll(crush_att_roll, rng);
-    let def_roll = defence_roll(crush_def_roll, rng);
+    let att_roll = accuracy_roll(crush_att_roll, ctx.rng);
+    let def_roll = defence_roll(crush_def_roll, ctx.rng);
 
-    let damage = player.state.rondache.spec();
+    let damage = player.state.rondache.spec(ctx.now, &mut player.timers);
     let mut hit = if att_roll > def_roll {
         Hit::accurate(damage)
     } else {
@@ -1896,18 +1670,13 @@ pub fn rondache_spec(
     if hit.success {
         // I tested this in-game, and it looks like the game's just checking your equipped items
         // rather than the source of the damage for post-roll effects
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
     }
 
     hit
 }
 
-pub fn zoryas_tome_spec(
-    player: &mut Player,
-    monster: &mut Monster,
-    rng: &mut SmallRng,
-    limiter: &Option<Box<dyn Limiter>>,
-) -> Hit {
+pub fn zoryas_tome_spec(player: &mut Player, monster: &mut Monster, ctx: &mut AttackCtx) -> Hit {
     let boosted = player.state.zoryas_speedups > 0;
     let weapon = &mut Rc::make_mut(&mut player.gear).weapon;
     if boosted {
@@ -1934,9 +1703,9 @@ pub fn zoryas_tome_spec(
     // Decrement the remaining sped-up attacks if there are any
     player.state.zoryas_speedups = player.state.zoryas_speedups.saturating_sub(1);
 
-    let mut hit = base_attack(&info, rng, false);
+    let mut hit = base_attack(&info, ctx.rng, false);
     if hit.success {
-        hit.apply_transforms(player, monster, rng, limiter);
+        hit.apply_transforms(player, monster, ctx.rng, ctx.limiter);
 
         // Hitting the spec speeds up the next 3 attacks to 2 ticks each (not including this attack)
         player.state.zoryas_speedups += 3;
@@ -2014,6 +1783,7 @@ mod tests {
     use super::*;
     use crate::calc::rolls::calc_active_player_rolls;
     use crate::combat::simulation::assign_limiter;
+    use crate::simulation::entity::PlayerIndex;
     use crate::types::equipment::CombatStyle;
     use crate::types::monster::Monster;
     use crate::utils::loadouts::*;
@@ -2034,7 +1804,11 @@ mod tests {
         let n = 1_000_000;
 
         for _ in 0..n {
-            let hit = dragon_dagger_spec(&mut player, &mut monster, &mut rng, &limiter);
+            let hit = dragon_dagger_spec(
+                &mut player,
+                &mut monster,
+                &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+            );
             total_damage += hit.damage;
         }
 
@@ -2058,7 +1832,11 @@ mod tests {
         let n = 1_000_000;
 
         for _ in 0..n {
-            let hit = dragon_claw_spec(&mut player, &mut monster, &mut rng, &limiter);
+            let hit = dragon_claw_spec(
+                &mut player,
+                &mut monster,
+                &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+            );
             total_damage += hit.damage;
         }
 
@@ -2082,7 +1860,11 @@ mod tests {
         let n = 10_000;
 
         for _ in 0..n {
-            let hit = crystal_halberd_spec(&mut player, &mut monster, &mut rng, &limiter);
+            let hit = crystal_halberd_spec(
+                &mut player,
+                &mut monster,
+                &mut AttackCtx::new(0, PlayerIndex::default(), &mut rng, &limiter),
+            );
             total_damage += hit.damage;
         }
 

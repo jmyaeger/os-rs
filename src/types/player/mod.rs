@@ -23,12 +23,14 @@ pub use switches::{GearSwitch, SwitchType};
 use crate::combat::attacks::effects::CombatEffect;
 use crate::combat::attacks::specs::SpecialAttackFn;
 use crate::combat::attacks::standard::{AttackFn, standard_attack};
+use crate::simulation::queue::QueueEntry;
 use crate::types::equipment::{CombatStyle, CombatType, EquipmentBonuses, Gear};
 use crate::types::player::state::PlayerState;
 use crate::types::potions::PotionBoosts;
 use crate::types::prayers::PrayerBoosts;
 use crate::types::spells;
 use crate::types::stats::PlayerStats;
+use crate::types::timers::PlayerTimers;
 use crate::utils::logging::PlayerFightId;
 use std::rc::Rc;
 
@@ -60,6 +62,8 @@ pub struct Player {
     pub switches: Vec<GearSwitch>,
     pub current_switch: Option<SwitchType>,
     pub state: PlayerState,
+    pub queue: Vec<QueueEntry>,
+    pub timers: PlayerTimers,
     combat_type: CombatType,
 }
 
@@ -84,6 +88,8 @@ impl Default for Player {
             current_switch: None,
             state: PlayerState::default(),
             combat_type: CombatType::default(),
+            queue: vec![],
+            timers: PlayerTimers::default(),
         }
     }
 }

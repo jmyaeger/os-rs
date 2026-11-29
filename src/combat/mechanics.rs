@@ -12,16 +12,18 @@ use crate::combat::spec::SpecState;
 use crate::combat::thralls::Thrall;
 use crate::constants::{self, THRALL_ATTACK_SPEED};
 use crate::error::SimulationError;
+use crate::simulation::entity::PlayerIndex;
 use crate::types::monster::{AttackType, Monster};
 use crate::types::player::GearSwitch;
 use crate::types::player::Player;
 use crate::types::player::SwitchType;
+use crate::types::timers::Tick;
 use crate::utils::logging::EventType;
 use crate::utils::logging::FightRecorder;
 use rand::Rng;
 use rand::rngs::SmallRng;
 
-use super::attacks::standard::Hit;
+use super::attacks::standard::{AttackCtx, Hit};
 
 pub trait Mechanics {
     fn player_attack(
@@ -33,7 +35,16 @@ pub trait Mechanics {
         fight_vars: &mut FightVars,
         log: &mut FightRecorder,
     ) {
-        let hit = (player.attack)(player, monster, rng, limiter);
+        let hit = (player.attack)(
+            player,
+            monster,
+            &mut AttackCtx::new(
+                fight_vars.tick_counter as Tick,
+                PlayerIndex::default(),
+                rng,
+                limiter,
+            ),
+        );
         player.state.first_attack = false;
         player.state.last_attack_hit = hit.success;
 
@@ -124,7 +135,16 @@ pub trait Mechanics {
                         player.gear.weapon.name
                     ))
                 })?;
-                spec(player, monster, rng, limiter)
+                spec(
+                    player,
+                    monster,
+                    &mut AttackCtx::new(
+                        fight_vars.tick_counter as Tick,
+                        PlayerIndex::default(),
+                        rng,
+                        limiter,
+                    ),
+                )
             };
 
             log.record(
@@ -200,7 +220,16 @@ pub trait Mechanics {
             return;
         }
 
-        let hit = rondache_spec(player, monster, rng, limiter);
+        let hit = rondache_spec(
+            player,
+            monster,
+            &mut AttackCtx::new(
+                fight_vars.tick_counter as Tick,
+                PlayerIndex::default(),
+                rng,
+                limiter,
+            ),
+        );
 
         log.record(
             fight_vars.tick_counter,

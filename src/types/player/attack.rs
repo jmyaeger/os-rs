@@ -8,6 +8,7 @@ use crate::error::{AttackValidationError, PlayerError};
 use crate::types::equipment::{CombatStance, CombatStyle, CombatType, Gear};
 use crate::types::monster::AttackType;
 use crate::types::spells;
+use crate::types::timers::Tick;
 use std::cmp::max;
 use std::rc::Rc;
 
@@ -168,6 +169,7 @@ impl Player {
         &mut self,
         damage: u32,
         attack_type: AttackType,
+        now: Tick,
         rng: &mut SmallRng,
     ) -> u32 {
         let mut reduced = damage;
@@ -198,14 +200,13 @@ impl Player {
             reduced = reduced * (3000 - defensive_bonus as u32) / 3000;
         }
 
-        // TODO: confirm placement
         if self.is_wearing("Rondache", None) {
             if reduced == 1 {
                 reduced -= 1;
-                self.state.rondache.charge(1);
+                self.state.rondache.charge(1, now, &mut self.timers);
             } else if reduced > 1 {
                 reduced -= 2;
-                self.state.rondache.charge(2);
+                self.state.rondache.charge(2, now, &mut self.timers);
             }
         }
 

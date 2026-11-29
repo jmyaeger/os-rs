@@ -1,3 +1,4 @@
+pub mod burn;
 pub mod equipment;
 pub mod food;
 pub mod monster;
