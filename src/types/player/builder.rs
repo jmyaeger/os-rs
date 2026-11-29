@@ -5,7 +5,6 @@ use super::{
 };
 use crate::combat::attacks::standard::standard_attack;
 use crate::error::PlayerError;
-use crate::simulation::entity::PlayerIndex;
 use crate::types::equipment::{CombatStyle, CombatType, EquipmentBonuses, Gear};
 use crate::types::potions::{Potion, PotionBoosts};
 use crate::types::prayers::{Prayer, PrayerBoosts};
@@ -185,7 +184,6 @@ impl PlayerBuilder {
             .active_style
             .unwrap_or(gear.weapon.category.default_style());
         let mut player = Player {
-            index: PlayerIndex::default(),
             stats: self.stats.unwrap_or_default(),
             gear: Rc::new(gear),
             bonuses: EquipmentBonuses::default(),

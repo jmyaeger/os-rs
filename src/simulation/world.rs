@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use crate::{
     simulation::{
         Fight, FightOutcome, TickCtx,
-        entity::{Npc, PlayerIndex},
+        entity::{Npc, NpcIndex, PlayerIndex},
         input::PlayerInput,
     },
     types::player::Player,
@@ -18,6 +18,22 @@ pub struct World {
 }
 
 impl World {
+    pub fn player(&self, idx: PlayerIndex) -> &Player {
+        &self.players[idx.0 as usize]
+    }
+
+    pub fn player_mut(&mut self, idx: PlayerIndex) -> &mut Player {
+        &mut self.players[idx.0 as usize]
+    }
+
+    pub fn npc(&self, idx: NpcIndex) -> &Npc {
+        &self.npcs[idx.0 as usize]
+    }
+
+    pub fn npc_mut(&mut self, idx: NpcIndex) -> &mut Npc {
+        &mut self.npcs[idx.0 as usize]
+    }
+
     pub fn tick<F: Fight>(
         &mut self,
         fight: &F,
@@ -29,10 +45,8 @@ impl World {
         let mut input_buffer = std::mem::take(&mut self.input_buffer);
 
         // Player client input
-        let inputs: Vec<Vec<PlayerInput>> = self
-            .players
-            .iter()
-            .map(|p| fight.player_input(p.index, self, state, &mut input_buffer))
+        let inputs: Vec<Vec<PlayerInput>> = (0..(self.players.len()))
+            .map(|i| fight.player_input(PlayerIndex(i as u16), self, state, &mut input_buffer))
             .collect();
 
         for (i, player_inputs) in inputs.into_iter().enumerate() {
@@ -45,8 +59,32 @@ impl World {
             }
         }
 
-        std::mem::replace(&mut self.input_buffer, input_buffer);
+        self.input_buffer = input_buffer;
 
+        // NPC processing
+        // - regen stats
+        // - process timers
+        // - process the queue
+        // - perform whatever actions are specified by the NPC's Fight-specific script
+        for i in 0..self.npcs.len() {
+            let idx = NpcIndex(i as u16);
+            match self.npc_mut(idx) {
+                Npc::Monster(m) => {
+                    if m.stats.hitpoints.current == 0 {
+                        continue;
+                    }
+
+                    m.process_timers();
+                    m.process_queue();
+                    fight.npc_script(idx, self, state, ctx);
+                }
+                Npc::Thrall(_) => {
+                    fight.thrall_script(idx, self, ctx);
+                }
+            }
+        }
+
+        self.tick += 1;
         ControlFlow::Continue(())
     }
 

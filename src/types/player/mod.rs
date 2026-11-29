@@ -23,7 +23,6 @@ pub use switches::{GearSwitch, SwitchType};
 use crate::combat::attacks::effects::CombatEffect;
 use crate::combat::attacks::specs::SpecialAttackFn;
 use crate::combat::attacks::standard::{AttackFn, standard_attack};
-use crate::simulation::entity::PlayerIndex;
 use crate::types::equipment::{CombatStyle, CombatType, EquipmentBonuses, Gear};
 use crate::types::player::state::PlayerState;
 use crate::types::potions::PotionBoosts;
@@ -44,7 +43,6 @@ pub struct PlayerAttrs {
 
 #[derive(Debug, Clone)]
 pub struct Player {
-    pub index: PlayerIndex,
     pub stats: PlayerStats,
     pub gear: Rc<Gear>,
     pub bonuses: EquipmentBonuses,
@@ -68,7 +66,6 @@ pub struct Player {
 impl Default for Player {
     fn default() -> Self {
         Self {
-            index: PlayerIndex(0),
             stats: PlayerStats::default(),
             gear: Rc::new(Gear::default()),
             bonuses: EquipmentBonuses::default(),

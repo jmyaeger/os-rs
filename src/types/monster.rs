@@ -5,9 +5,11 @@ use crate::combat::attacks::standard::Hit;
 use crate::combat::thralls::Thrall;
 use crate::constants;
 use crate::error::MonsterError;
+use crate::simulation::queue::QueueEntry;
 use crate::types::equipment::CombatType;
 use crate::types::player::Player;
 use crate::types::stats::{MonsterStats, Stat};
+use crate::types::timers::Timer;
 use crate::utils::logging::MonsterFightId;
 use crate::utils::math::Fraction;
 use rand::Rng;
@@ -548,9 +550,25 @@ impl HpScalingTable {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonsterRegen {
+    timer: Timer,
+    hp: bool,
+}
+
+impl Default for MonsterRegen {
+    fn default() -> Self {
+        Self {
+            timer: Timer::new(Some(100)),
+            hp: true,
+        }
+    }
+}
+
 // Overall monster struct
 #[derive(Debug, PartialEq, Clone, Deserialize, Default)]
 pub struct Monster {
+    #[serde(skip)]
     pub info: MonsterInfo,
     pub stats: MonsterStats,
     pub bonuses: MonsterBonuses,
@@ -568,6 +586,10 @@ pub struct Monster {
     pub active_effects: Vec<CombatEffect>, // Will move poison/venom here
     #[serde(skip)]
     pub hp_scaling_table: Option<HpScalingTable>,
+    #[serde(skip)]
+    pub regen: MonsterRegen,
+    #[serde(skip)]
+    pub queue: Vec<QueueEntry>,
 }
 
 impl Monster {
@@ -1210,6 +1232,14 @@ impl Monster {
                 burn_ticks: _,
             } => tick_delay.is_some(),
         });
+    }
+
+    pub fn process_timers(&mut self) {
+        todo!()
+    }
+
+    pub fn process_queue(&mut self) {
+        todo!()
     }
 
     pub fn freeze(&mut self, duration: u32) {

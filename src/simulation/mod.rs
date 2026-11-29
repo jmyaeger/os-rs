@@ -1,10 +1,12 @@
 use rand::rngs::SmallRng;
 
 use crate::{
+    constants::THRALL_ATTACK_SPEED,
     error::SimulationError,
     simulation::{
-        entity::{NpcIndex, PlayerIndex},
+        entity::{EntityIndex, Npc, NpcIndex, PlayerIndex},
         input::PlayerInput,
+        queue::{QueueEntry, QueuedAction},
         results::KillStats,
         world::World,
     },
@@ -14,6 +16,7 @@ use crate::{
 pub mod entity;
 pub mod fights;
 pub mod input;
+pub mod queue;
 pub mod results;
 pub mod world;
 
@@ -42,6 +45,30 @@ pub trait Fight {
     /// processing timers and queues).
     /// The default implementation is an empty function, which will be used for single-way simulations.
     fn npc_script(&self, _n: NpcIndex, _w: &mut World, _s: &mut Self::State, _c: &mut TickCtx) {}
+
+    /// Thralls should be handled separately since their script will remain the same across simulations
+    fn thrall_script(&self, thrall_idx: NpcIndex, world: &mut World, ctx: &mut TickCtx) {
+        let Npc::Thrall(thrall) = world.npc(thrall_idx) else {
+            return;
+        };
+        let (owner, hit_delay) = (thrall.owner, thrall.hit_delay);
+        let Some(target_idx) = world.player(owner).state.target else {
+            return;
+        };
+
+        let hit = thrall.attack(ctx.rng);
+        if let Npc::Monster(monster) = world.npc_mut(target_idx) {
+            monster.queue.push(QueueEntry {
+                delay: hit_delay,
+                source: EntityIndex::Npc(thrall_idx),
+                action: QueuedAction::Damage(hit.damage),
+            });
+        }
+
+        if let Npc::Thrall(t) = world.npc_mut(thrall_idx) {
+            t.next_attack_tick += THRALL_ATTACK_SPEED as u32;
+        }
+    }
 
     /// Whether the fight has been successfully completed. Defaults to checking that all monsters in the world have died.
     fn is_complete(&self, world: &World, _s: &Self::State) -> bool {
