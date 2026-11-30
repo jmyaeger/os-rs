@@ -28,10 +28,10 @@ impl WeaponSpeed {
         self.current
     }
 
-    /// Return the weapon speed as a tick delay (i32) so that it can be added to a
+    /// Return the weapon speed as a tick delay (u32) so that it can be added to a
     /// tick counter in simulations.
-    pub fn as_delay(&self) -> i32 {
-        self.current as i32
+    pub fn as_delay(&self) -> u32 {
+        self.current as u32
     }
 
     pub fn add_to_base(&mut self, amount: u8) {

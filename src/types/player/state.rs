@@ -198,8 +198,9 @@ impl Player {
         out: &mut Vec<OutgoingAction>,
         _ctx: &mut TickCtx,
     ) {
-        for entry in std::mem::take(&mut self.queue) {
-            if entry.apply_tick > now {
+        for mut entry in std::mem::take(&mut self.queue) {
+            if entry.delay > 0 {
+                entry.delay = entry.delay.saturating_sub(1);
                 self.queue.push(entry);
                 continue;
             }
@@ -215,12 +216,16 @@ impl Player {
                     };
                     self.heal(amount, overheal_max_hp);
                 }
-                QueuedAction::InflictBurn { target, duration } => {
+                QueuedAction::InflictBurn {
+                    target,
+                    duration,
+                    first_hit_delay,
+                } => {
                     if self.state.burn.inflict(now, duration) {
                         out.push(OutgoingAction {
                             target,
                             entry: QueueEntry {
-                                apply_tick: now + 1,
+                                delay: first_hit_delay,
                                 source: EntityIndex::Player(self_idx),
                                 action: QueuedAction::Burn(1),
                             },

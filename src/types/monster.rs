@@ -1250,9 +1250,10 @@ impl Monster {
         }
     }
 
-    pub fn process_queue(&mut self, now: Tick, _out: &mut Vec<OutgoingAction>, ctx: &mut TickCtx) {
-        for entry in std::mem::take(&mut self.queue) {
-            if entry.apply_tick > now {
+    pub fn process_queue(&mut self, _out: &mut Vec<OutgoingAction>, ctx: &mut TickCtx) {
+        for mut entry in std::mem::take(&mut self.queue) {
+            if entry.delay > 0 {
+                entry.delay = entry.delay.saturating_sub(1);
                 self.queue.push(entry);
                 continue;
             }
@@ -1270,6 +1271,7 @@ impl Monster {
                 QueuedAction::InflictBurn {
                     target: _,
                     duration: _,
+                    first_hit_delay: _,
                 } => {
                     // Currently no need to implement burn inflicted on players,
                     // but eventually I'll need to add this (e.g., Xarth).

@@ -36,6 +36,13 @@ impl World {
         &mut self.npcs[idx.0 as usize]
     }
 
+    pub fn player_and_npc_mut(&mut self, p: PlayerIndex, n: NpcIndex) -> (&mut Player, &mut Npc) {
+        (
+            &mut self.players[p.0 as usize],
+            &mut self.npcs[n.0 as usize],
+        )
+    }
+
     pub fn tick<F: Fight>(
         &mut self,
         fight: &F,
@@ -80,8 +87,10 @@ impl World {
 
                     m.process_timers(now, ctx);
                 }
-                Npc::Thrall(_) => {
-                    fight.thrall_script(idx, self, ctx);
+                Npc::Thrall(t) => {
+                    if now >= t.next_attack_tick {
+                        fight.thrall_script(idx, self, ctx);
+                    }
                     continue;
                 }
             }
@@ -89,7 +98,7 @@ impl World {
             fight.npc_timers(idx, self, state, ctx);
 
             if let Npc::Monster(m) = self.npc_mut(idx) {
-                m.process_queue(now, &mut out_buffer, ctx);
+                m.process_queue(&mut out_buffer, ctx);
                 self.deliver(&mut out_buffer);
             }
 
@@ -103,10 +112,15 @@ impl World {
         for i in 0..self.players.len() {
             let idx = PlayerIndex(i as u16);
             let player = self.player_mut(idx);
+            let next_attack_tick = player.state.next_attack_tick;
             player.process_queue(idx, now, &mut out_buffer, ctx);
             player.process_timers(now, ctx);
             self.deliver(&mut out_buffer);
             fight.player_timers(idx, self, state, ctx);
+
+            if now >= next_attack_tick {
+                fight.player_script(idx, self, state, ctx);
+            }
         }
 
         self.tick += 1;

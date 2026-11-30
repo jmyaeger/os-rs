@@ -1,7 +1,7 @@
 use rand::rngs::SmallRng;
 
 use crate::{
-    combat::transforms::DamageType,
+    combat::{attacks::AttackCtx, transforms::DamageType},
     constants::THRALL_ATTACK_SPEED,
     error::SimulationError,
     simulation::{
@@ -59,11 +59,10 @@ pub trait Fight {
 
         let thrall_type = thrall.variant;
         let mut hit = thrall.attack(ctx.rng);
-        let now = world.tick;
         if let Npc::Monster(monster) = world.npc_mut(target_idx) {
             hit = monster.transform_hit(hit, DamageType::thrall(thrall_type), ctx.rng);
             monster.queue.push(QueueEntry {
-                apply_tick: now + hit_delay,
+                delay: hit_delay,
                 source: EntityIndex::Npc(thrall_idx),
                 action: QueuedAction::Damage(hit.damage),
             });
@@ -81,11 +80,29 @@ pub trait Fight {
         &self,
         idx: PlayerIndex,
         world: &mut World,
-        state: &mut Self::State,
+        _state: &mut Self::State,
         ctx: &mut TickCtx,
     ) {
-        let mut player = world.player_mut(idx);
-        if let Some(monster) = player.state.target {}
+        let now = world.tick;
+
+        let Some(monster_idx) = world.player(idx).state.target else {
+            return;
+        };
+
+        let (player, npc) = world.player_and_npc_mut(idx, monster_idx);
+        let Npc::Monster(monster) = npc else {
+            return;
+        };
+
+        let mut attack_ctx = AttackCtx::new(now, idx, ctx.rng);
+        let hit = (player.attack)(player, monster, &mut attack_ctx);
+        monster.queue.push(QueueEntry {
+            delay: 0,
+            source: EntityIndex::Player(idx),
+            action: QueuedAction::Damage(hit.damage),
+        });
+
+        player.state.next_attack_tick = now + player.gear.weapon.speed.as_delay();
     }
 
     /// Process fight-specific NPC timers
