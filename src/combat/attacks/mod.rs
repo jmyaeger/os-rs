@@ -1,6 +1,6 @@
 use rand::rngs::SmallRng;
 
-use crate::{combat::limiters::Limiter, simulation::entity::PlayerIndex, types::timers::Tick};
+use crate::{simulation::entity::PlayerIndex, types::timers::Tick};
 
 pub mod effects;
 pub mod specs;
@@ -11,21 +11,10 @@ pub struct AttackCtx<'a> {
     pub now: Tick,
     pub attacker: PlayerIndex,
     pub rng: &'a mut SmallRng,
-    pub limiter: &'a Option<Box<dyn Limiter>>,
 }
 
 impl<'a> AttackCtx<'a> {
-    pub fn new(
-        now: Tick,
-        attacker: PlayerIndex,
-        rng: &'a mut SmallRng,
-        limiter: &'a Option<Box<dyn Limiter>>,
-    ) -> Self {
-        Self {
-            now,
-            attacker,
-            rng,
-            limiter,
-        }
+    pub fn new(now: Tick, attacker: PlayerIndex, rng: &'a mut SmallRng) -> Self {
+        Self { now, attacker, rng }
     }
 }

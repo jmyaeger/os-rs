@@ -4,6 +4,28 @@ pub const TBOW_ACC_CAP: i32 = 140;
 
 pub const TBOW_DMG_CAP: i32 = 250;
 
+pub const ZULRAH_IDS: &[i32] = &[2042, 2043, 2044];
+
+pub const SEREN_IDS: &[i32] = &[8917, 8918, 8919, 8920];
+
+pub const KRAKEN_IDS: &[i32] = &[492, 494];
+
+pub const GLOWING_CRYSTAL_ID: i32 = 7568;
+
+pub const OLM_HEAD_IDS: &[i32] = &[7551, 7554];
+
+pub const OLM_MAGE_HAND_IDS: &[i32] = &[7550, 7553];
+
+pub const OLM_MELEE_HAND_IDS: &[i32] = &[7552, 7555];
+
+pub const SLAGILITH_IDS: &[i32] = &[1362, 1364];
+
+pub const ZOGRE_IDS: &[i32] = &[
+    866, 867, 868, 869, 870, 871, 872, 873, 874, 875, 876, 877, 882,
+];
+
+pub const CORP_ID: i32 = 319;
+
 pub const ICE_DEMON_IDS: &[i32] = &[
     7584, // reg
     7585, // cm

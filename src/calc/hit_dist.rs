@@ -3,6 +3,7 @@
 use std::cmp::min;
 use std::collections::HashMap;
 
+use crate::types::equipment::CombatType;
 use crate::utils::math::Fraction;
 
 const FLOAT_ACCURACY: f64 = 1e-9;
@@ -57,27 +58,30 @@ impl Default for TransformOpts {
 pub struct Hitsplat {
     pub damage: u32,
     pub accurate: bool,
+    pub combat_type: CombatType,
 }
 
 impl Default for Hitsplat {
     fn default() -> Self {
-        Self {
-            damage: 0,
-            accurate: true,
-        }
+        Self::inaccurate(CombatType::Crush)
     }
 }
 
 impl Hitsplat {
-    pub fn new(damage: u32, accurate: bool) -> Self {
-        Self { damage, accurate }
+    pub fn new(damage: u32, accurate: bool, combat_type: CombatType) -> Self {
+        Self {
+            damage,
+            accurate,
+            combat_type,
+        }
     }
 
-    pub fn inaccurate() -> Self {
+    pub fn inaccurate(combat_type: CombatType) -> Self {
         // Construct an inaccurate Hitsplat
         Self {
             damage: 0,
             accurate: false,
+            combat_type,
         }
     }
 
@@ -237,7 +241,11 @@ impl HitDistribution {
                     .hitsplats
                     .iter()
                     .map(|&s| {
-                        Hitsplat::new((factor.multiply_to_int(s.damage as i32)) as u32, s.accurate)
+                        Hitsplat::new(
+                            (factor.multiply_to_int(s.damage as i32)) as u32,
+                            s.accurate,
+                            s.combat_type,
+                        )
                     })
                     .collect();
                 WeightedHit::new(h.probability, hitsplats)
@@ -279,10 +287,25 @@ impl HitDistribution {
             *acc.entry(key).or_insert(0.0) += hit.probability;
         }
 
+        // Combat type doesn't really matter for the cumulative hit, but we need something
+        // for the Hitsplat constructor.
+        let combat_type = self
+            .hits
+            .first()
+            .and_then(|h| h.hitsplats.first())
+            .map_or(CombatType::None, |s| s.combat_type);
+
         HitDistribution::new(
             acc.into_iter()
                 .map(|((damage, accurate), probability)| {
-                    WeightedHit::new(probability, vec![Hitsplat { damage, accurate }])
+                    WeightedHit::new(
+                        probability,
+                        vec![Hitsplat {
+                            damage,
+                            accurate,
+                            combat_type,
+                        }],
+                    )
                 })
                 .collect(),
         )
@@ -310,14 +333,18 @@ impl HitDistribution {
         delay_provider: &WeaponDelayProvider,
     ) -> Vec<DelayedHit> {
         let mut hits: Vec<DelayedHit> = Vec::new();
-
+        let combat_type = self
+            .hits
+            .first()
+            .and_then(|h| h.hitsplats.first())
+            .map_or(CombatType::None, |s| s.combat_type);
         for wh in &self.hits {
             let delays = delay_provider(wh);
             for ProbabilisticDelay { probability, delay } in delays {
                 hits.push(DelayedHit::new(
                     WeightedHit::new(
                         wh.probability * probability,
-                        vec![Hitsplat::new(wh.get_sum(), wh.any_accurate())],
+                        vec![Hitsplat::new(wh.get_sum(), wh.any_accurate(), combat_type)],
                     ),
                     delay,
                 ));
@@ -336,30 +363,37 @@ impl HitDistribution {
                 let delay = (key & 0xFF00_0000) >> 24;
                 let dmg = key & 0x00FF_FFFF;
                 DelayedHit::new(
-                    WeightedHit::new(prob, vec![Hitsplat::new(dmg as u32, true)]),
+                    WeightedHit::new(prob, vec![Hitsplat::new(dmg as u32, true, combat_type)]),
                     delay as u32,
                 )
             })
             .collect()
     }
 
-    pub fn linear(accuracy: f64, min: u32, max: u32) -> HitDistribution {
+    pub fn linear(accuracy: f64, min: u32, max: u32, combat_type: CombatType) -> HitDistribution {
         // Create a linear hit distribution between two bounds with equal probabilities for all hits
         let mut d = HitDistribution::default();
         let hit_prob = accuracy / (max - min + 1) as f64;
         for i in min..=max {
-            d.add_hit(WeightedHit::new(hit_prob, vec![Hitsplat::new(i, true)]));
+            d.add_hit(WeightedHit::new(
+                hit_prob,
+                vec![Hitsplat::new(i, true, combat_type)],
+            ));
         }
 
         // Add an inaccurate hit if the accuracy is not 1.0
         d.add_hit(WeightedHit::new(
             1.0 - accuracy,
-            vec![Hitsplat::inaccurate()],
+            vec![Hitsplat::inaccurate(combat_type)],
         ));
         d
     }
 
     pub fn single(accuracy: f64, hitsplats: Vec<Hitsplat>) -> HitDistribution {
+        let combat_type = hitsplats
+            .first()
+            .map_or(CombatType::None, |h| h.combat_type);
+
         // Create a distribution with one possible hit
         let mut d = HitDistribution::new(vec![WeightedHit::new(accuracy, hitsplats)]);
 
@@ -367,7 +401,7 @@ impl HitDistribution {
         if (accuracy - 1.0).abs() > FLOAT_ACCURACY {
             d.add_hit(WeightedHit::new(
                 1.0 - accuracy,
-                vec![Hitsplat::inaccurate()],
+                vec![Hitsplat::inaccurate(combat_type)],
             ));
         }
         d
@@ -518,6 +552,7 @@ pub fn flat_limit_transformer(minimum: Option<u32>, maximum: Option<u32>) -> imp
                     .min(maximum.unwrap_or(u32::MAX))
                     .max(minimum.unwrap_or(0)),
                 h.accurate,
+                h.combat_type,
             )],
         )])
     }
@@ -531,7 +566,11 @@ pub fn linear_min_transformer(maximum: u32, offset: u32) -> impl HitTransformer 
         for i in 0..=maximum {
             d.add_hit(WeightedHit::new(
                 prob,
-                vec![Hitsplat::new(h.damage.min(i + offset), h.accurate)],
+                vec![Hitsplat::new(
+                    h.damage.min(i + offset),
+                    h.accurate,
+                    h.combat_type,
+                )],
             ));
         }
         d.flatten()
@@ -551,7 +590,7 @@ pub fn capped_reroll_transformer(limit: u32, roll_max: u32, offset: u32) -> impl
             d.add_hit(WeightedHit::new(
                 prob,
                 vec![if h.damage > limit {
-                    Hitsplat::new(i + offset, h.accurate)
+                    Hitsplat::new(i + offset, h.accurate, h.combat_type)
                 } else {
                     *h
                 }],
@@ -569,6 +608,7 @@ pub fn multiply_transformer(factor: Fraction, minimum: u32) -> impl HitTransform
             vec![Hitsplat::new(
                 min(h.damage, factor.multiply_to_int(h.damage)).max(minimum),
                 h.accurate,
+                h.combat_type,
             )],
         )])
     }
@@ -587,6 +627,7 @@ pub fn flat_add_transformer(addend: i32, minimum: i32) -> impl HitTransformer {
             vec![Hitsplat::new(
                 (h.damage as i32 + addend).max(minimum) as u32,
                 h.accurate,
+                h.combat_type,
             )],
         )])
     }

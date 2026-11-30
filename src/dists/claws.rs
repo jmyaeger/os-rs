@@ -1,4 +1,5 @@
 use crate::calc::hit_dist::{AttackDistribution, HitDistribution, Hitsplat, WeightedHit};
+use crate::types::equipment::CombatType;
 
 fn generate_totals(
     acc_roll: u32,
@@ -16,7 +17,11 @@ fn generate_totals(
     (chance_per_dmg, low, high)
 }
 
-pub fn dragon_claw_dist(accuracy: f64, max_hit: u32) -> AttackDistribution {
+pub fn dragon_claw_dist(
+    accuracy: f64,
+    max_hit: u32,
+    combat_type: CombatType,
+) -> AttackDistribution {
     let mut dist = HitDistribution::default();
 
     for acc_roll in 0..4 {
@@ -27,10 +32,10 @@ pub fn dragon_claw_dist(accuracy: f64, max_hit: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::new(dmg / 2, true),
-                            Hitsplat::new(dmg / 4, true),
-                            Hitsplat::new(dmg / 8, true),
-                            Hitsplat::new(dmg / 8 + 1, true),
+                            Hitsplat::new(dmg / 2, true, combat_type),
+                            Hitsplat::new(dmg / 4, true, combat_type),
+                            Hitsplat::new(dmg / 8, true, combat_type),
+                            Hitsplat::new(dmg / 8 + 1, true, combat_type),
                         ],
                     ));
                 }
@@ -38,10 +43,10 @@ pub fn dragon_claw_dist(accuracy: f64, max_hit: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::inaccurate(),
-                            Hitsplat::new(dmg / 2, true),
-                            Hitsplat::new(dmg / 4, true),
-                            Hitsplat::new(dmg / 4 + 1, true),
+                            Hitsplat::inaccurate(combat_type),
+                            Hitsplat::new(dmg / 2, true, combat_type),
+                            Hitsplat::new(dmg / 4, true, combat_type),
+                            Hitsplat::new(dmg / 4 + 1, true, combat_type),
                         ],
                     ));
                 }
@@ -49,10 +54,10 @@ pub fn dragon_claw_dist(accuracy: f64, max_hit: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::inaccurate(),
-                            Hitsplat::inaccurate(),
-                            Hitsplat::new(dmg / 2, true),
-                            Hitsplat::new(dmg / 2 + 1, true),
+                            Hitsplat::inaccurate(combat_type),
+                            Hitsplat::inaccurate(combat_type),
+                            Hitsplat::new(dmg / 2, true, combat_type),
+                            Hitsplat::new(dmg / 2 + 1, true, combat_type),
                         ],
                     ));
                 }
@@ -60,10 +65,10 @@ pub fn dragon_claw_dist(accuracy: f64, max_hit: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::inaccurate(),
-                            Hitsplat::inaccurate(),
-                            Hitsplat::inaccurate(),
-                            Hitsplat::new(dmg + 1, true),
+                            Hitsplat::inaccurate(combat_type),
+                            Hitsplat::inaccurate(combat_type),
+                            Hitsplat::inaccurate(combat_type),
+                            Hitsplat::new(dmg + 1, true, combat_type),
                         ],
                     ));
                 }
@@ -75,26 +80,26 @@ pub fn dragon_claw_dist(accuracy: f64, max_hit: u32) -> AttackDistribution {
     dist.add_hit(WeightedHit::new(
         chance_all_fail * 2.0 / 3.0,
         vec![
-            Hitsplat::new(1, false),
-            Hitsplat::new(1, false),
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
+            Hitsplat::new(1, false, combat_type),
+            Hitsplat::new(1, false, combat_type),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
         ],
     ));
     dist.add_hit(WeightedHit::new(
         chance_all_fail / 3.0,
         vec![
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
         ],
     ));
 
     AttackDistribution::new(vec![dist])
 }
 
-pub fn burning_claw_spec(accuracy: f64, max: u32) -> AttackDistribution {
+pub fn burning_claw_spec(accuracy: f64, max: u32, combat_type: CombatType) -> AttackDistribution {
     let mut dist = HitDistribution::new(vec![]);
 
     for acc_roll in 0..3 {
@@ -105,9 +110,9 @@ pub fn burning_claw_spec(accuracy: f64, max: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::new(dmg / 2, true),
-                            Hitsplat::new(dmg / 4, true),
-                            Hitsplat::new(dmg / 4, true),
+                            Hitsplat::new(dmg / 2, true, combat_type),
+                            Hitsplat::new(dmg / 4, true, combat_type),
+                            Hitsplat::new(dmg / 4, true, combat_type),
                         ],
                     ));
                 }
@@ -115,9 +120,9 @@ pub fn burning_claw_spec(accuracy: f64, max: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::new((dmg / 2).saturating_sub(1), true),
-                            Hitsplat::new((dmg / 2).saturating_sub(1), true),
-                            Hitsplat::new(2, true),
+                            Hitsplat::new((dmg / 2).saturating_sub(1), true, combat_type),
+                            Hitsplat::new((dmg / 2).saturating_sub(1), true, combat_type),
+                            Hitsplat::new(2, true, combat_type),
                         ],
                     ));
                 }
@@ -125,9 +130,9 @@ pub fn burning_claw_spec(accuracy: f64, max: u32) -> AttackDistribution {
                     dist.add_hit(WeightedHit::new(
                         chance_per_dmg,
                         vec![
-                            Hitsplat::new(dmg.saturating_sub(2), true),
-                            Hitsplat::new(1, true),
-                            Hitsplat::new(1, true),
+                            Hitsplat::new(dmg.saturating_sub(2), true, combat_type),
+                            Hitsplat::new(1, true, combat_type),
+                            Hitsplat::new(1, true, combat_type),
                         ],
                     ));
                 }
@@ -139,25 +144,25 @@ pub fn burning_claw_spec(accuracy: f64, max: u32) -> AttackDistribution {
     dist.add_hit(WeightedHit::new(
         chance_all_fail / 5.0,
         vec![
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
         ],
     ));
     dist.add_hit(WeightedHit::new(
         2.0 * chance_all_fail / 5.0,
         vec![
-            Hitsplat::new(1, false),
-            Hitsplat::inaccurate(),
-            Hitsplat::inaccurate(),
+            Hitsplat::new(1, false, combat_type),
+            Hitsplat::inaccurate(combat_type),
+            Hitsplat::inaccurate(combat_type),
         ],
     ));
     dist.add_hit(WeightedHit::new(
         2.0 * chance_all_fail / 5.0,
         vec![
-            Hitsplat::new(1, false),
-            Hitsplat::new(1, false),
-            Hitsplat::inaccurate(),
+            Hitsplat::new(1, false, combat_type),
+            Hitsplat::new(1, false, combat_type),
+            Hitsplat::inaccurate(combat_type),
         ],
     ));
 

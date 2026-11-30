@@ -1,7 +1,7 @@
 use rand::rngs::SmallRng;
 
 use crate::{
-    combat::attacks::AttackCtx,
+    combat::transforms::DamageType,
     constants::THRALL_ATTACK_SPEED,
     error::SimulationError,
     simulation::{
@@ -57,9 +57,11 @@ pub trait Fight {
             return;
         };
 
-        let hit = thrall.attack(ctx.rng);
+        let thrall_type = thrall.variant;
+        let mut hit = thrall.attack(ctx.rng);
         let now = world.tick;
         if let Npc::Monster(monster) = world.npc_mut(target_idx) {
+            hit = monster.transform_hit(hit, DamageType::thrall(thrall_type), ctx.rng);
             monster.queue.push(QueueEntry {
                 apply_tick: now + hit_delay,
                 source: EntityIndex::Npc(thrall_idx),

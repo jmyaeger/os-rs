@@ -1,4 +1,5 @@
 use crate::calc::hit_dist::{HitDistribution, HitTransformer, Hitsplat, WeightedHit};
+use crate::types::equipment::CombatType;
 use crate::types::monster::Monster;
 use std::cmp::min;
 
@@ -44,7 +45,10 @@ fn bonus_damage_transform<'a>(
 ) -> Box<dyn HitTransformer + 'a> {
     Box::new(move |h: &Hitsplat| {
         if h.accurate && ctx.zcb && ctx.spec {
-            return HitDistribution::single(1.0, vec![Hitsplat::new(h.damage + bonus_dmg, true)]);
+            return HitDistribution::single(
+                1.0,
+                vec![Hitsplat::new(h.damage + bonus_dmg, true, h.combat_type)],
+            );
         }
         if !h.accurate && accurate_only {
             return HitDistribution::new(vec![WeightedHit::new(1.0, vec![*h])]);
@@ -52,7 +56,11 @@ fn bonus_damage_transform<'a>(
         HitDistribution::new(vec![
             WeightedHit::new(
                 chance,
-                vec![Hitsplat::new(h.damage + bonus_dmg, h.accurate)],
+                vec![Hitsplat::new(
+                    h.damage + bonus_dmg,
+                    h.accurate,
+                    h.combat_type,
+                )],
             ),
             WeightedHit::new(1.0 - chance, vec![*h]),
         ])
@@ -75,7 +83,7 @@ pub fn pearl_bolts<'a>(ctx: &'a BoltContext) -> Box<dyn HitTransformer + 'a> {
 pub fn diamond_bolts<'a>(ctx: &'a BoltContext) -> Box<dyn HitTransformer + 'a> {
     let chance = 0.1 * kandarin_factor(ctx);
     let effect_max = ctx.max_hit * if ctx.zcb { 126 } else { 115 } / 100;
-    let effect_dist = HitDistribution::linear(1.0, 0, effect_max);
+    let effect_dist = HitDistribution::linear(1.0, 0, effect_max, CombatType::Heavy);
 
     Box::new(move |h: &Hitsplat| {
         if h.accurate && ctx.zcb && ctx.spec {
@@ -108,7 +116,7 @@ pub fn onyx_bolts<'a>(ctx: &'a BoltContext) -> Box<dyn HitTransformer + 'a> {
 
     let chance = 0.11 * kandarin_factor(ctx);
     let effect_max = ctx.max_hit * if ctx.zcb { 132 } else { 120 } / 100;
-    let effect_dist = HitDistribution::linear(1.0, 0, effect_max);
+    let effect_dist = HitDistribution::linear(1.0, 0, effect_max, CombatType::Heavy);
 
     Box::new(move |h: &Hitsplat| {
         if !h.accurate {
@@ -127,7 +135,10 @@ pub fn ruby_bolts<'a>(ctx: &'a BoltContext) -> Box<dyn HitTransformer + 'a> {
     let chance = 0.06 * kandarin_factor(ctx);
     let cap = if ctx.zcb { 110 } else { 100 };
     let effect_dmg = ctx.monster.stats.hitpoints.current * if ctx.zcb { 22 } else { 20 } / 100;
-    let effect_hit = HitDistribution::single(1.0, vec![Hitsplat::new(min(cap, effect_dmg), true)]);
+    let effect_hit = HitDistribution::single(
+        1.0,
+        vec![Hitsplat::new(min(cap, effect_dmg), true, CombatType::Heavy)],
+    );
 
     Box::new(move |h: &Hitsplat| {
         if h.accurate && ctx.zcb && ctx.spec {

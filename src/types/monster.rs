@@ -2,8 +2,8 @@ use crate::calc::monster_scaling::{build_vard_scaling_table, scale_monster_hp_on
 use crate::calc::rolls;
 use crate::combat::attacks::effects::{BurnType, CombatEffect};
 use crate::combat::attacks::standard::Hit;
-use crate::combat::limiters::Limiter;
 use crate::combat::thralls::Thrall;
+use crate::combat::transforms::{DamageType, NpcTransform};
 use crate::constants;
 use crate::error::MonsterError;
 use crate::simulation::TickCtx;
@@ -15,6 +15,7 @@ use crate::types::timers::{NpcTimers, Tick};
 use crate::utils::logging::MonsterFightId;
 use crate::utils::math::Fraction;
 use rand::Rng;
+use rand::rngs::SmallRng;
 use serde::Serialize;
 use serde::{Deserialize, de::Error};
 use std::cmp::{max, min};
@@ -577,6 +578,8 @@ pub struct Monster {
     pub queue: Vec<QueueEntry>,
     #[serde(skip)]
     pub timers: NpcTimers,
+    #[serde(skip)]
+    pub npc_transform: Option<NpcTransform>,
 }
 
 impl Monster {
@@ -632,6 +635,8 @@ impl Monster {
                 }
             }
         }
+
+        self.npc_transform = NpcTransform::for_monster(self);
     }
 
     pub fn new(name: &str, version: Option<&str>) -> Result<Monster, MonsterError> {
@@ -1225,7 +1230,7 @@ impl Monster {
         });
     }
 
-    pub fn process_timers(&mut self, now: Tick, _ctx: &mut TickCtx) {
+    pub fn process_timers(&mut self, now: Tick, ctx: &mut TickCtx) {
         if self.timers.regen.poll(now) {
             self.regen_stats();
         }
@@ -1235,7 +1240,9 @@ impl Monster {
         }
 
         if self.timers.poison.poll(now) {
-            self.take_damage((self.info.poison_severity + 4) / 5);
+            let mut hit = Hit::accurate((self.info.poison_severity + 4) / 5);
+            hit = self.transform_hit(hit, DamageType::poison(), ctx.rng);
+            self.take_damage(hit.damage);
             self.info.poison_severity = self.info.poison_severity.saturating_sub(1);
             if self.info.poison_severity == 0 {
                 self.timers.poison.stop();
@@ -1243,14 +1250,18 @@ impl Monster {
         }
     }
 
-    pub fn process_queue(&mut self, now: Tick, _out: &mut Vec<OutgoingAction>, _ctx: &mut TickCtx) {
+    pub fn process_queue(&mut self, now: Tick, _out: &mut Vec<OutgoingAction>, ctx: &mut TickCtx) {
         for entry in std::mem::take(&mut self.queue) {
             if entry.apply_tick > now {
                 self.queue.push(entry);
                 continue;
             }
             match entry.action {
-                QueuedAction::Burn(amt) => self.take_damage(amt),
+                QueuedAction::Burn(amt) => {
+                    let mut hit = Hit::accurate(amt);
+                    hit = self.transform_hit(hit, DamageType::burn(), ctx.rng);
+                    self.take_damage(hit.damage);
+                }
                 QueuedAction::Damage(amt) => self.take_damage(amt),
                 QueuedAction::Heal {
                     amount,
@@ -1265,6 +1276,17 @@ impl Monster {
                     todo!()
                 }
             }
+        }
+    }
+
+    #[must_use]
+    pub fn transform_hit(&self, hit: Hit, dmg: DamageType, rng: &mut SmallRng) -> Hit {
+        if let Some(transform) = self.npc_transform
+            && let Some(function) = transform.transform_fn(dmg)
+        {
+            function.apply(hit, rng)
+        } else {
+            hit
         }
     }
 

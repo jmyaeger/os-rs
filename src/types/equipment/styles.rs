@@ -20,6 +20,23 @@ pub enum CombatType {
     Ranged,
 }
 
+impl CombatType {
+    pub fn is_melee(&self) -> bool {
+        matches!(self, Self::Stab | Self::Slash | Self::Crush)
+    }
+
+    pub fn is_ranged(&self) -> bool {
+        matches!(
+            self,
+            Self::Light | Self::Standard | Self::Heavy | Self::Ranged
+        )
+    }
+
+    pub fn is_magic(&self) -> bool {
+        *self == Self::Magic
+    }
+}
+
 // Combat stance (determines stance bonus)
 #[derive(Debug, PartialEq, Eq, Hash, Default, Copy, Clone, Deserialize, Display)]
 pub enum CombatStance {

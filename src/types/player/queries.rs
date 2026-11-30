@@ -276,4 +276,10 @@ impl Player {
     pub fn is_wearing_ogre_bow(&self) -> bool {
         self.is_wearing_any(constants::OGRE_BOWS)
     }
+
+    pub fn is_using_brutal_arrows(&self) -> bool {
+        self.gear
+            .choose_compatible_ammo()
+            .is_ok_and(|opt| opt.is_some_and(|ammo| ammo.name.contains("brutal")))
+    }
 }

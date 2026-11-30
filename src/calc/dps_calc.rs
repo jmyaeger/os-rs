@@ -3,12 +3,13 @@
 use crate::calc::burn::get_expected_burn;
 use crate::calc::hit_dist::{
     AttackDistribution, DelayedHit, HitDistribution, Hitsplat, TransformOpts, WeightedHit,
-    capped_reroll_transformer, division_transformer, flat_add_transformer, linear_min_transformer,
-    multiply_transformer,
+    flat_add_transformer, multiply_transformer,
 };
 use crate::calc::hit_dist::{ProbabilisticDelay, WeaponDelayProvider, flat_limit_transformer};
 use crate::calc::monster_scaling;
 use crate::calc::rolls::{calc_active_player_rolls, get_demonbane_factor, monster_def_rolls};
+use crate::combat::attacks::standard::Hit;
+use crate::combat::transforms::{DamageType, NpcTransform};
 use crate::constants::{self, TTK_DIST_MAX_ITER_ROUNDS};
 use crate::dists;
 use crate::dists::bolts::{self, BoltContext};
@@ -16,7 +17,6 @@ use crate::error::DpsCalcError;
 use crate::types::equipment::{CombatStance, CombatType, EnchantedBoltType};
 use crate::types::monster::Monster;
 use crate::types::player::Player;
-use crate::types::spells::{Spell, StandardSpell};
 use crate::utils::math::{Fraction, binomial_probability, lerp};
 use std::cmp::{max, min};
 use std::collections::HashMap;
@@ -328,7 +328,7 @@ pub fn get_distribution(
         min_hit = max_hit / 2;
     }
 
-    let standard_hit_dist = HitDistribution::linear(acc, min_hit, max_hit);
+    let standard_hit_dist = HitDistribution::linear(acc, min_hit, max_hit, combat_type);
     let mut dist = AttackDistribution::new(vec![standard_hit_dist.clone()]);
     let mut accurate_zero_applicable = true;
 
@@ -336,7 +336,11 @@ pub fn get_distribution(
     if constants::ONE_HIT_MONSTERS.contains(&monster.id()) {
         return Ok(AttackDistribution::new(vec![HitDistribution::single(
             1.0,
-            vec![Hitsplat::new(monster.stats.hitpoints.max(), true)],
+            vec![Hitsplat::new(
+                monster.stats.hitpoints.max(),
+                true,
+                combat_type,
+            )],
         )]));
     }
 
@@ -344,7 +348,11 @@ pub fn get_distribution(
     if monster.info.name == "Respiratory system" && player.is_using_demonbane() {
         return Ok(AttackDistribution::new(vec![HitDistribution::single(
             acc,
-            vec![Hitsplat::new(monster.stats.hitpoints.current, true)],
+            vec![Hitsplat::new(
+                monster.stats.hitpoints.current,
+                true,
+                combat_type,
+            )],
         )]));
     }
 
@@ -354,6 +362,7 @@ pub fn get_distribution(
             acc,
             player.boosts.sunfire.min_hit,
             max_hit,
+            combat_type,
         )]);
     }
 
@@ -364,6 +373,7 @@ pub fn get_distribution(
             acc,
             min_hit,
             max_hit - min_hit,
+            combat_type,
         )]);
     }
 
@@ -389,9 +399,9 @@ pub fn get_distribution(
         if player.is_wearing("Dragon claws", None) {
             // Dragon claw specs do not get the accurate 0 -> 1 transform
             accurate_zero_applicable = false;
-            dist = dists::claws::dragon_claw_dist(acc, max_hit);
+            dist = dists::claws::dragon_claw_dist(acc, max_hit, combat_type);
         } else if player.is_wearing("Burning claws", None) {
-            dist = dists::claws::burning_claw_spec(acc, max_hit);
+            dist = dists::claws::burning_claw_spec(acc, max_hit, combat_type);
         }
     }
 
@@ -414,7 +424,7 @@ pub fn get_distribution(
         let second_hit_acc = get_hit_chance(&player_copy, monster, using_spec)?;
         dist = AttackDistribution::new(vec![
             standard_hit_dist.clone(),
-            HitDistribution::linear(second_hit_acc, min_hit, max_hit),
+            HitDistribution::linear(second_hit_acc, min_hit, max_hit, combat_type),
         ]);
     }
 
@@ -443,7 +453,7 @@ pub fn get_distribution(
     // Verac's set effect distribution
     if player.is_using_melee() && player.set_effects.full_veracs {
         let hits1 = standard_hit_dist.clone().scale_probability(0.75).hits;
-        let hits2 = HitDistribution::linear(1.0, 1, max_hit + 1)
+        let hits2 = HitDistribution::linear(1.0, 1, max_hit + 1, combat_type)
             .scale_probability(0.25)
             .hits;
 
@@ -472,7 +482,11 @@ pub fn get_distribution(
                     h.probability * 0.25,
                     vec![
                         h.hitsplats[0],
-                        Hitsplat::new(h.hitsplats[0].damage / 2, h.hitsplats[0].accurate),
+                        Hitsplat::new(
+                            h.hitsplats[0].damage / 2,
+                            h.hitsplats[0].accurate,
+                            combat_type,
+                        ),
                     ],
                 )
             })
@@ -490,6 +504,7 @@ pub fn get_distribution(
                 acc,
                 0,
                 max_hit / (num::pow(2, i as usize)),
+                combat_type,
             ));
         }
         dist = AttackDistribution::new(hits);
@@ -498,8 +513,9 @@ pub fn get_distribution(
     // Dual macuahuitl normal attack distribution
     if player.is_using_melee() && player.is_wearing("Dual macuahuitl", None) && !using_spec {
         let half_max = max_hit / 2;
-        let first_hit = AttackDistribution::new(vec![HitDistribution::linear(acc, 0, half_max)]);
-        let second_hit = HitDistribution::linear(acc, 0, max_hit - half_max);
+        let first_hit =
+            AttackDistribution::new(vec![HitDistribution::linear(acc, 0, half_max, combat_type)]);
+        let second_hit = HitDistribution::linear(acc, 0, max_hit - half_max, combat_type);
         dist = first_hit.transform(
             &|h| {
                 if h.accurate {
@@ -507,7 +523,7 @@ pub fn get_distribution(
                 } else {
                     HitDistribution::new(vec![WeightedHit::new(
                         1.0,
-                        vec![*h, Hitsplat::inaccurate()],
+                        vec![*h, Hitsplat::inaccurate(combat_type)],
                     )])
                 }
             },
@@ -523,8 +539,8 @@ pub fn get_distribution(
             || (player.set_effects.full_blood_moon && using_spec))
     {
         let half_max = max_hit / 2;
-        let first_hit = HitDistribution::linear(acc, 0, half_max);
-        let second_hit = HitDistribution::linear(acc, 0, max_hit - half_max);
+        let first_hit = HitDistribution::linear(acc, 0, half_max, combat_type);
+        let second_hit = HitDistribution::linear(acc, 0, max_hit - half_max, combat_type);
 
         dist = AttackDistribution::new(vec![first_hit, second_hit]);
     }
@@ -532,11 +548,11 @@ pub fn get_distribution(
     // Tonalztics distribution
     if player.is_using_ranged() && player.gear.weapon.name.contains("Tonalztics") {
         let three_fourths = max_hit - max_hit / 4;
-        let first_hit = HitDistribution::linear(acc, 0, three_fourths);
+        let first_hit = HitDistribution::linear(acc, 0, three_fourths, combat_type);
         if player.gear.weapon.matches_version("Uncharged") {
             dist = AttackDistribution::new(vec![first_hit]);
         } else {
-            let second_hit = HitDistribution::linear(acc, 0, three_fourths);
+            let second_hit = HitDistribution::linear(acc, 0, three_fourths, combat_type);
             if using_spec {
                 // Defence drain from first hit affects accuracy of second hit
                 let mut monster_copy = monster.clone();
@@ -547,11 +563,14 @@ pub fn get_distribution(
                 monster_copy.def_rolls = monster_def_rolls(&monster_copy);
 
                 let second_hit_acc = get_hit_chance(player, &monster_copy, using_spec)?;
-                let lowered_second_hit = HitDistribution::linear(second_hit_acc, 0, three_fourths);
+                let lowered_second_hit =
+                    HitDistribution::linear(second_hit_acc, 0, three_fourths, combat_type);
                 dist = dist.transform(
                     &|h| {
-                        let first_hit_dist =
-                            HitDistribution::single(1.0, vec![Hitsplat::new(h.damage, true)]);
+                        let first_hit_dist = HitDistribution::single(
+                            1.0,
+                            vec![Hitsplat::new(h.damage, true, h.combat_type)],
+                        );
                         let second_hit_dist = if h.accurate {
                             &lowered_second_hit
                         } else {
@@ -578,12 +597,12 @@ pub fn get_distribution(
             for dmg in low..=high {
                 hit_dist.add_hit(WeightedHit::new(
                     chance_of_dmg,
-                    vec![Hitsplat::new(dmg, true)],
+                    vec![Hitsplat::new(dmg, true, combat_type)],
                 ));
             }
             hit_dist.add_hit(WeightedHit::new(
                 binomial_probability(4, 0, acc),
-                vec![Hitsplat::inaccurate()],
+                vec![Hitsplat::inaccurate(combat_type)],
             ));
             dist = AttackDistribution::new(vec![hit_dist.flatten()]);
         }
@@ -624,7 +643,7 @@ pub fn get_distribution(
 
     // Abyssal dagger spec
     if using_spec && player.is_wearing_any_version("Abyssal dagger") {
-        let second_hit = HitDistribution::linear(1.0, min_hit, max_hit);
+        let second_hit = HitDistribution::linear(1.0, min_hit, max_hit, combat_type);
         dist = dist.transform(
             &|h| HitDistribution::new(vec![WeightedHit::new(1.0, vec![*h])]).zip(&second_hit),
             &TransformOpts {
@@ -635,7 +654,7 @@ pub fn get_distribution(
 
     // Saradomin sword spec
     if using_spec && player.is_wearing("Saradomin sword", None) {
-        let magic_hit = HitDistribution::linear(1.0, 1, 16);
+        let magic_hit = HitDistribution::linear(1.0, 1, 16, CombatType::Magic);
         if !constants::IMMUNE_TO_MAGIC_MONSTERS.contains(&monster.id()) {
             dist = dist.transform(
                 &|h| HitDistribution::new(vec![WeightedHit::new(1.0, vec![*h])]).zip(&magic_hit),
@@ -676,13 +695,6 @@ pub fn get_distribution(
         );
     }
 
-    // Fire spell against ice demon distribution
-    if monster.info.name.contains("Ice demon") && player.is_using_fire_spell()
-        || player.attrs.spell == Some(Spell::Standard(StandardSpell::FlamesOfZamorak))
-    {
-        dist = dist.scale_damage(Fraction::new(3, 2).unwrap());
-    }
-
     // Mark of darkness + demonbane distribution
     if player.boosts.mark_of_darkness && player.is_using_demonbane_spell() && monster.is_demon() {
         let damage_boost = if player.is_wearing("Purging staff", None) {
@@ -699,6 +711,7 @@ pub fn get_distribution(
                             + get_demonbane_factor(100, monster)
                                 .multiply_to_int(h.damage * damage_boost / 100),
                         h.accurate,
+                        h.combat_type,
                     )],
                 )
             },
@@ -715,7 +728,10 @@ pub fn get_distribution(
             &|h| {
                 HitDistribution::new(vec![
                     WeightedHit::new(0.75, vec![*h]),
-                    WeightedHit::new(0.25, vec![Hitsplat::new(h.damage * 13 / 10, h.accurate)]),
+                    WeightedHit::new(
+                        0.25,
+                        vec![Hitsplat::new(h.damage * 13 / 10, h.accurate, h.combat_type)],
+                    ),
                 ])
             },
             &TransformOpts::default(),
@@ -731,7 +747,10 @@ pub fn get_distribution(
             &|h| {
                 HitDistribution::new(vec![
                     WeightedHit::new(0.8, vec![*h]),
-                    WeightedHit::new(0.2, vec![Hitsplat::new(h.damage + 8, h.accurate)]),
+                    WeightedHit::new(
+                        0.2,
+                        vec![Hitsplat::new(h.damage + 8, h.accurate, h.combat_type)],
+                    ),
                 ])
             },
             &TransformOpts {
@@ -811,8 +830,8 @@ pub fn get_distribution(
     }
 
     // Apply corp transform before ruby bolt procs
-    if monster.name() == "Corporeal Beast" && !player.is_using_corpbane_weapon() {
-        dist = dist.transform(&division_transformer(2, 0), &TransformOpts::default());
+    if monster.npc_transform == Some(NpcTransform::Corp) {
+        dist = apply_transform_fn(dist, player, monster);
     }
 
     // Ruby bolts
@@ -875,8 +894,8 @@ pub fn get_distribution(
                 HitDistribution::single(
                     1.0,
                     vec![
-                        Hitsplat::new(h.damage, h.accurate),
-                        Hitsplat::new(h.damage * 2 / 5, h.accurate),
+                        Hitsplat::new(h.damage, h.accurate, h.combat_type),
+                        Hitsplat::new(h.damage * 2 / 5, h.accurate, h.combat_type),
                     ],
                 )
             },
@@ -884,7 +903,7 @@ pub fn get_distribution(
         );
     }
 
-    Ok(apply_limiters(dist, player, monster))
+    Ok(apply_npc_transforms(dist, player, monster))
 }
 
 pub fn get_spec_min_max_hit(
@@ -949,7 +968,57 @@ pub fn get_spec_min_max_hit(
     Ok(min_max)
 }
 
-fn apply_limiters(
+fn apply_transform_fn(
+    dist: AttackDistribution,
+    player: &Player,
+    monster: &Monster,
+) -> AttackDistribution {
+    let Some(transform) = monster.npc_transform else {
+        return dist;
+    };
+
+    dist.transform(
+        &|h: &Hitsplat| {
+            let dmg = DamageType::attack_with_type(player, h.combat_type);
+            let Some(transform_fn) = transform.transform_fn(dmg) else {
+                return HitDistribution::new(vec![WeightedHit::new(1.0, vec![*h])]);
+            };
+
+            let mut d = HitDistribution::default();
+            for (p, hit) in transform_fn.outcomes(Hit::new(h.damage, h.accurate)) {
+                d.add_hit(WeightedHit::new(
+                    p,
+                    vec![Hitsplat::new(hit.damage, hit.success, h.combat_type)],
+                ));
+            }
+            d.flatten()
+        },
+        &TransformOpts::default(),
+    )
+}
+
+fn apply_flat_armour(dist: AttackDistribution, monster: &Monster) -> AttackDistribution {
+    let flat_armour = monster.bonuses.flat_armour;
+    if flat_armour == 0 {
+        return dist;
+    }
+
+    dist.transform(
+        &|h: &Hitsplat| {
+            let damage = if h.combat_type.is_magic() {
+                h.damage
+            } else {
+                (h.damage as i32 - flat_armour).max(0) as u32
+            };
+            HitDistribution::new(vec![WeightedHit::new(1.0, vec![Hitsplat { damage, ..*h }])])
+        },
+        &TransformOpts {
+            transform_inaccurate: false,
+        },
+    )
+}
+
+fn apply_npc_transforms(
     dist: AttackDistribution,
     player: &Player,
     monster: &Monster,
@@ -957,153 +1026,18 @@ fn apply_limiters(
     if monster.is_immune(player) {
         return AttackDistribution::new(vec![HitDistribution::new(vec![WeightedHit::new(
             1.0,
-            vec![Hitsplat::inaccurate()],
+            vec![Hitsplat::inaccurate(player.combat_type())],
         )])]);
     }
 
-    let mut dist = dist;
+    let dist = apply_flat_armour(dist, monster);
 
-    // Any hit over 50 is rerolled between 45 and 50 at Zulrah
-    if monster.info.name.contains("Zulrah") {
-        dist = dist.transform(
-            &capped_reroll_transformer(50, 5, 45),
-            &TransformOpts::default(),
-        );
+    // Corp's transform is handled in get_distribution because it happens before ruby bolts
+    if monster.npc_transform == Some(NpcTransform::Corp) {
+        return dist;
     }
 
-    // Seren rolls a number between 22-24 and takes the lower of that and the original damage roll
-    if monster.info.name.contains("Fragment of Seren") {
-        dist = dist.transform(&linear_min_transformer(2, 22), &TransformOpts::default());
-    }
-
-    // Kraken divides all ranged damage by 7
-    if ["Kraken", "Cave kraken"].contains(&monster.name()) && player.is_using_ranged() {
-        dist = dist.transform(
-            &division_transformer(7, 1),
-            &TransformOpts {
-                transform_inaccurate: false,
-            },
-        );
-    }
-
-    // Verzik rolls a number between 0-10 (melee) or 0-3 (other styles) and takes the lower of that and the original damage roll
-    if monster.info.name.contains("Verzik")
-        && monster.matches_version("Phase 1")
-        && !player.is_wearing("Dawnbringer", None)
-    {
-        let limit = if player.is_using_melee() { 10 } else { 3 };
-        dist = dist.transform(&linear_min_transformer(limit, 0), &TransformOpts::default());
-    }
-
-    // Tekton divides all magic damage by 5, with a minimum accurate hit of 1
-    if monster.info.name.contains("Tekton") && player.is_using_magic() {
-        dist = dist.transform(
-            &division_transformer(5, 1),
-            &TransformOpts {
-                transform_inaccurate: false,
-            },
-        );
-    }
-
-    // Vasa crystal takes 1/3 magic damage
-    if monster.info.name.contains("Glowing crystal") && player.is_using_magic() {
-        dist = dist.transform(&division_transformer(3, 0), &TransformOpts::default());
-    }
-
-    // Olm melee hand or head takes 1/3 magic damage
-    if (monster.matches_version("Left claw")
-        || (monster.info.name.contains("Great Olm") && monster.matches_version("Head")))
-        && player.is_using_magic()
-    {
-        dist = dist.transform(&division_transformer(3, 0), &TransformOpts::default());
-    }
-
-    // Olm melee hand or mage hand takes 1/3 ranged damage
-    if (monster.matches_version("Right claw") || monster.matches_version("Left claw"))
-        && player.is_using_ranged()
-    {
-        dist = dist.transform(&division_transformer(3, 0), &TransformOpts::default());
-    }
-
-    // Ice demon takes 1/3 unless using a fire spell
-    if monster.info.name.contains("Ice demon")
-        && !player.is_using_fire_spell()
-        && !player.is_using_demonbane()
-    {
-        dist = dist.transform(&division_transformer(3, 0), &TransformOpts::default());
-    }
-
-    // Slagilith takes 1/3 unless using a pickaxe
-    if monster.info.name.contains("Slagilith") && !player.gear.weapon.name.contains("pickaxe") {
-        dist = dist.transform(&division_transformer(3, 0), &TransformOpts::default());
-    }
-
-    // Zogres take 1/2 damage from Crumble Undead and 1/4 damage from anything other than ranged with brutal arrows
-    if ["Slash Bash", "Zogre", "Skogre"].contains(&monster.name()) {
-        if player.attrs.spell == Some(Spell::Standard(StandardSpell::CrumbleUndead)) {
-            dist = dist.transform(&division_transformer(2, 0), &TransformOpts::default());
-        } else if !player.is_using_ranged()
-            || !player
-                .gear
-                .choose_compatible_ammo()
-                .is_ok_and(|opt| opt.is_some_and(|ammo| ammo.name.contains(" brutal")))
-            || !player.gear.weapon.name.contains("Comp ogre bow")
-        {
-            dist = dist.transform(&division_transformer(4, 0), &TransformOpts::default());
-        }
-    }
-
-    // Efaritay's aid with non-silver weapons against T2 vampyres deals 50% damage, applied post-roll
-    if monster.vampyre_tier() == Some(2) && !player.is_using_vampyrebane(2) {
-        if player.is_wearing("Efaritay's aid", None) {
-            dist = dist.transform(&division_transformer(2, 0), &TransformOpts::default());
-        } else if player.is_wearing_silver_weapon() {
-            dist = dist.transform(
-                &flat_limit_transformer(None, Some(10)),
-                &TransformOpts::default(),
-            );
-        }
-    }
-
-    if monster.id() == constants::HUEYCOATL_TAIL_ID {
-        let using_crush = player.combat_type() == CombatType::Crush
-            && player.bonuses.attack.crush > player.bonuses.attack.stab
-            && player.bonuses.attack.crush > player.bonuses.attack.slash;
-        let dist_max = if using_crush || player.is_using_earth_spell() {
-            9
-        } else {
-            4
-        };
-        dist = dist.transform(
-            &linear_min_transformer(dist_max, 0),
-            &TransformOpts::default(),
-        );
-        if using_crush {
-            dist = dist.transform(
-                &|h| {
-                    if h.damage > 0 {
-                        HitDistribution::single(1.0, vec![Hitsplat::new(h.damage, true)])
-                    } else {
-                        HitDistribution::single(1.0, vec![Hitsplat::new(1, false)])
-                    }
-                },
-                &TransformOpts::default(),
-            );
-        }
-    }
-
-    // Subtract flat armour from hitsplat, with a minimum of 1 on an accurate hit
-    // (negative flat armour adds damage)
-    if monster.bonuses.flat_armour != 0 && player.combat_type() != CombatType::Magic {
-        dist = dist.transform(
-            &flat_add_transformer(-monster.bonuses.flat_armour, 0),
-            &TransformOpts {
-                transform_inaccurate: false,
-            },
-        );
-    }
-
-    dist
+    apply_transform_fn(dist, player, monster)
 }
 
 pub fn get_max(
@@ -1528,7 +1462,7 @@ mod tests {
 
         let dist = AttackDistribution::new(vec![HitDistribution::single(
             1.0,
-            vec![Hitsplat::new(1, true)],
+            vec![Hitsplat::new(1, true, player.combat_type())],
         )]);
 
         let kill_tick_dist =
