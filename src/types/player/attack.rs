@@ -79,6 +79,7 @@ impl Player {
             return Err(PlayerError::MagicLevelTooLow(spell));
         }
         self.attrs.spell = Some(spell);
+        self.update_attack_functions();
 
         Ok(())
     }
@@ -211,6 +212,14 @@ impl Player {
         }
 
         reduced
+    }
+
+    pub fn spec_regen_interval(&self) -> u32 {
+        if self.is_wearing("Lightbearer", None) {
+            constants::SPEC_REGEN_TICKS_LB
+        } else {
+            constants::SPEC_REGEN_TICKS
+        }
     }
 }
 

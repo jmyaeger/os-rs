@@ -1,5 +1,4 @@
 use crate::{
-    constants,
     error::SimulationError,
     simulation::{TickCtx, entity::NpcIndex},
     types::{
@@ -30,16 +29,11 @@ impl PlayerInput {
                 player.switch(s)?;
                 let new_has_lb = player.is_wearing("Lightbearer", None);
 
-                match (previous_had_lb, new_has_lb) {
-                    (true, false) => player
+                if previous_had_lb != new_has_lb {
+                    player
                         .timers
                         .spec_regen
-                        .restart(tick, constants::SPEC_REGEN_TICKS),
-                    (false, true) => player
-                        .timers
-                        .spec_regen
-                        .restart(tick, constants::SPEC_REGEN_TICKS_LB),
-                    _ => {}
+                        .restart(tick, player.spec_regen_interval());
                 }
 
                 Ok(())

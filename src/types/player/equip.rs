@@ -1,5 +1,7 @@
 //! Methods on `Player` related to equipping items.
 use super::Player;
+use crate::combat::attacks::specs::get_spec_attack_function;
+use crate::combat::attacks::standard::get_attack_functions;
 use crate::constants;
 use crate::error::GearError;
 use crate::types::equipment::{Armor, CombatStyle, Equipment, EquipmentBonuses, GearSlot, Weapon};
@@ -42,6 +44,7 @@ impl Player {
         self.update_bonuses();
         self.update_set_effects();
         self.combat_type = self.gear.weapon.combat_styles[&self.attrs.active_style].combat_type;
+        self.update_attack_functions();
     }
 
     pub fn equip_item(&mut self, item: Box<dyn Equipment>) -> Result<(), GearError> {
@@ -124,6 +127,8 @@ impl Player {
 
         self.update_bonuses();
         self.update_set_effects();
+        self.update_attack_functions();
+
         Ok(())
     }
 
@@ -295,5 +300,10 @@ impl Player {
             .iter()
             .filter(|armor| self.is_wearing(armor.0, armor.1))
             .count();
+    }
+
+    pub fn update_attack_functions(&mut self) {
+        self.attack = get_attack_functions(self);
+        self.spec = get_spec_attack_function(self);
     }
 }

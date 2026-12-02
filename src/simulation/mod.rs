@@ -1,4 +1,4 @@
-use rand::rngs::SmallRng;
+use rand::{Rng, rngs::SmallRng};
 
 use crate::{
     combat::{attacks::AttackCtx, transforms::DamageType},
@@ -97,7 +97,31 @@ pub trait Fight {
         };
 
         let mut attack_ctx = AttackCtx::new(now, idx, ctx.rng);
-        let hit = (player.attack)(player, monster, &mut attack_ctx);
+
+        let use_spec = std::mem::take(&mut player.state.spec_enabled);
+        let attack = match player.spec {
+            Some(spec) if use_spec => {
+                if let Some(cost) = player.gear.weapon.spec_cost
+                    && player.stats.spec.has_enough(cost)
+                {
+                    spec
+                } else {
+                    player.attack
+                }
+            }
+            _ => player.attack,
+        };
+
+        let hit = attack(player, monster, &mut attack_ctx);
+
+        if player.is_wearing("Amulet of blood fury", None) && ctx.rng.random_range(0..5) == 0 {
+            let heal_amount = hit.damage * 3 / 10;
+            player.heal(heal_amount, None);
+        }
+
+        player.state.first_attack = false;
+        player.state.last_attack_hit = hit.success;
+
         monster.queue.push(QueueEntry {
             delay: 0,
             source: EntityIndex::Player(idx),
@@ -110,7 +134,7 @@ pub trait Fight {
     /// Process fight-specific NPC timers
     fn npc_timers(&self, _n: NpcIndex, _w: &mut World, _s: &mut Self::State, _c: &mut TickCtx) {}
 
-    // Process fight-specific player timers
+    /// Process fight-specific player timers
     fn player_timers(
         &self,
         _p: PlayerIndex,
