@@ -47,11 +47,11 @@ pub enum VardorvisEatStrategy {
 }
 
 #[derive(Debug, Clone)]
-struct VardorvisState {
-    vardorvis_attack_tick: i32,
-    attack_count: i32,
-    is_dashing: bool,
-    spec_state: SpecState,
+pub struct VardorvisState {
+    pub vardorvis_attack_tick: i32,
+    pub attack_count: i32,
+    pub is_dashing: bool,
+    pub spec_state: SpecState,
 }
 
 impl Default for VardorvisState {
@@ -74,7 +74,7 @@ impl VardorvisState {
     }
 }
 
-struct VardorvisMechanics;
+pub struct VardorvisMechanics;
 
 impl Mechanics for VardorvisMechanics {}
 
@@ -172,13 +172,13 @@ impl VardorvisMechanics {
 }
 
 pub struct VardorvisFight {
-    player: Player,
-    vard: Monster,
-    limiter: Option<Box<dyn Limiter>>,
-    rng: SmallRng,
-    config: VardorvisConfig,
-    mechanics: VardorvisMechanics,
-    state: VardorvisState,
+    pub player: Player,
+    pub vard: Monster,
+    pub limiter: Option<Box<dyn Limiter>>,
+    pub rng: SmallRng,
+    pub config: VardorvisConfig,
+    pub mechanics: VardorvisMechanics,
+    pub state: VardorvisState,
 }
 
 impl VardorvisFight {
