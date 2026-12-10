@@ -11,7 +11,9 @@ use osrs::sims::hunleff::{
     AttackStrategy, HunllefConfig, HunllefEatStrategy, HunllefFight, HunllefRedemptionStrat,
 };
 use osrs::sims::single_way::{SingleWayConfig, SingleWayFight};
-use osrs::sims::vardorvis::{VardorvisConfig, VardorvisEatStrategy, VardorvisFight};
+use osrs::sims::vardorvis::{
+    VardorvisConfig, VardorvisEatStrategy, VardorvisFight, VardorvisVersion,
+};
 use osrs::types::equipment::{CombatStyle, GearBuilder, GearSlot};
 use osrs::types::monster::Monster;
 use osrs::types::player::{GearSwitch, Player, PlayerBuilder, SwitchType};
@@ -547,6 +549,7 @@ fn simulate_vardorvis() {
         eat_strategy: VardorvisEatStrategy::EatAtHp(10),
         thralls: Some(Thrall::GreaterMagic),
         spec_config: Some(spec_config),
+        version: VardorvisVersion::PostQuest,
     };
 
     let mut fight =

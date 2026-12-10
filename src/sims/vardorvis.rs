@@ -27,6 +27,7 @@ pub struct VardorvisConfig {
     pub eat_strategy: VardorvisEatStrategy,
     pub thralls: Option<Thrall>,
     pub spec_config: Option<SpecConfig<CoreCondition>>,
+    pub version: VardorvisVersion,
 }
 
 impl Default for VardorvisConfig {
@@ -37,6 +38,7 @@ impl Default for VardorvisConfig {
             eat_strategy: VardorvisEatStrategy::EatAtHp(20),
             thralls: None,
             spec_config: None,
+            version: VardorvisVersion::PostQuest,
         }
     }
 }
@@ -171,6 +173,24 @@ impl VardorvisMechanics {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VardorvisVersion {
+    Quest,
+    #[default]
+    PostQuest,
+    Awakened,
+}
+
+impl From<VardorvisVersion> for &'static str {
+    fn from(value: VardorvisVersion) -> Self {
+        match value {
+            VardorvisVersion::Quest => "Quest",
+            VardorvisVersion::Awakened => "Awakened",
+            VardorvisVersion::PostQuest => "Post-quest",
+        }
+    }
+}
+
 pub struct VardorvisFight {
     pub player: Player,
     pub vard: Monster,
@@ -183,7 +203,7 @@ pub struct VardorvisFight {
 
 impl VardorvisFight {
     pub fn new(player: Player, config: VardorvisConfig) -> Result<Self, SimulationError> {
-        let mut vard = Monster::new("Vardorvis", Some("Post-quest"))
+        let mut vard = Monster::new("Vardorvis", Some(config.version.into()))
             .map_err(|_| SimulationError::MonsterCreationError("Vardorvis".to_string()))?;
         vard.max_hits = Some(vec![MonsterMaxHit::new(0, AttackType::Slash)]);
 
