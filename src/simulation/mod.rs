@@ -7,8 +7,9 @@ use crate::{
     simulation::{
         entity::{EntityIndex, Npc, NpcIndex, PlayerIndex},
         input::PlayerInput,
+        plan::SimPlan,
         queue::{QueueEntry, QueuedAction},
-        results::KillStats,
+        results::{KillResult, SimResults},
         world::World,
     },
     utils::logging::FightRecorder,
@@ -17,6 +18,7 @@ use crate::{
 pub mod entity;
 pub mod fights;
 pub mod input;
+pub mod plan;
 pub mod queue;
 pub mod results;
 pub mod world;
@@ -138,7 +140,7 @@ pub trait Fight {
 pub struct TickCtx<'a> {
     pub rng: &'a mut SmallRng,
     pub log: FightRecorder<'a>,
-    pub stats: &'a mut KillStats,
+    pub result: &'a mut KillResult,
 }
 
 #[derive(Debug)]
@@ -160,5 +162,30 @@ impl FailureCondition {
             Self::AllPlayersDead => world.all_players_dead(),
             Self::SomePlayersDead(n) => world.n_players_dead(*n),
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Simulation<F: Fight> {
+    plan: SimPlan,
+    fight: F,
+    template: World,
+    world: World,
+}
+
+impl<F: Fight> Simulation<F> {
+    pub fn new(plan: SimPlan, fight: F) -> Result<Self, SimulationError> {
+        let template = fight.build_world()?;
+        let world = template.clone();
+        Ok(Self {
+            plan,
+            fight,
+            template,
+            world,
+        })
+    }
+
+    pub fn run(&mut self) -> Result<SimResults, SimulationError> {
+        todo!()
     }
 }
